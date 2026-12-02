@@ -1,0 +1,14 @@
+{
+  "name": "twolit",
+  "family": "L-meta-twolit",
+  "description": "Two-literal monotone function refute certificate via live-wire search",
+  "match_regex": "It is false that: The two-lit function of the graph H on \\d+ points with mask \\d+ on shared wires",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30
+}

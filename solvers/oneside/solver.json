@@ -1,0 +1,14 @@
+{
+  "name": "oneside",
+  "family": "L-lib-oneside",
+  "description": "One-a-side bipartite graph AND/OR lower bound via induced P4",
+  "match_regex": "It is false that: One-a-side promise: the \\d+ by \\d+ bipartite graph",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 25
+}

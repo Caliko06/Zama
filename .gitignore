@@ -11,3 +11,6 @@ ledger.sqlite-shm
 *.jsonl
 solvers/foud6/foud6
 .DS_Store
+solvers/onerow/minc
+solvers/onerowl/one_livel
+solvers/sixl/six_livel

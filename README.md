@@ -52,17 +52,38 @@ Today, most automated setups are fragile personal scripts tied to one laptop, on
    ```bash
    ./zama run --row tests/fixtures/sample_notcover6.json
    ```
-5. **Run against `pequalnp.com` (dry-run by default; pass `--submit` to open PRs via `tools/pnp.sh`):**
+5. **Race the live `pequalnp.com` board in parallel (skips open rival PRs automatically) and watch the live TUI:**
+   ```bash
+   ./zama race --workers 6 --lean-slots 3 --once
+   ./zama race --workers 6 --lean-slots 3 --submit
+   ./zama ui
+   ```
+6. **Or run a single sequential desk cycle (`tools/pnp.sh next`):**
    ```bash
    ./zama run --once
    ./zama run --once --submit
    ```
-6. **Inspect or share your verifiable research ledger:**
+7. **Inspect or share your verifiable research ledger:**
    ```bash
    ./zama ledger
    ./zama export receipts.jsonl
    ./zama import peer_receipts.jsonl
    ```
+
+### Included Deterministic Solvers (10 families)
+
+| Solver | Type | Target family |
+|---|---|---|
+| `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
+| `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
+| `foud6` | C++20 + Lean | 6x6 circuits with at most 1 NOT gate (compact bitLane DAG) |
+| `sixl` | C++20 + Lean | 6x6 monotone one-active-row-and-column (LiveL+gkey DAG) |
+| `onerow` | C++20 + Lean | 5x5 one-active-row-and-column exact circuit size |
+| `onerowl` | C++20 + Lean | 5x5 one-active-row-and-column LiveL+gkey (k=2..12) |
+| `andcount` | Python + Lean | Partial-function AND-gate lower bounds via MIS |
+| `oneside` | Python + Lean | One-a-side bipartite graph AND/OR lower bounds via induced P4 |
+| `twolit` | Python + Lean | Two-literal monotone function refute certificates |
+| `hull` | Python | Affine hull modulo *k* decision & certificates |
 
 ---
 

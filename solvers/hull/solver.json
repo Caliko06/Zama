@@ -1,0 +1,14 @@
+{
+  "name": "hull",
+  "family": "L-meta-hull",
+  "description": "Affine hull modulo k decision & certificate generator",
+  "match_regex": "Relation \\d+ on \\d+ classes(: the 0/1 points of its hull modulo \\d+ are| (equals|differs from) the set)",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 90
+}

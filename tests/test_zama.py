@@ -12,7 +12,9 @@ sys.path.insert(0, str(ROOT))
 
 from zama_core.config import load_config
 from zama_core.ledger import Ledger, Receipt, sha256_text
+from zama_core.race import EventLog, fetch_board
 from zama_core.registry import SolverRegistry
+from zama_core.tui import render_snapshot_text
 from zama_core.upstream import prelint_lean
 
 
@@ -88,11 +90,14 @@ class TestLedger(unittest.TestCase):
 
 
 class TestRegistryAndSolvers(unittest.TestCase):
-    def test_discovers_and_solves_notcover6_fixture(self) -> None:
+    def test_discovers_all_ten_solvers_and_solves_notcover6_fixture(self) -> None:
         reg = SolverRegistry(ROOT / "solvers")
         names = {s.name for s in reg.solvers}
-        self.assertIn("notcover6", names)
-        self.assertIn("foud6", names)
+        expected = {
+            "andcount", "cover6", "foud6", "hull", "notcover6",
+            "onerow", "onerowl", "oneside", "sixl", "twolit",
+        }
+        self.assertTrue(expected.issubset(names), f"missing: {expected - names}")
 
         fixture = ROOT / "tests" / "fixtures" / "sample_notcover6.json"
         row = json.loads(fixture.read_text(encoding="utf-8"))
@@ -105,6 +110,42 @@ class TestRegistryAndSolvers(unittest.TestCase):
             self.assertIsNotNone(res.lean_path)
             lint = prelint_lean(res.lean_path)
             self.assertTrue(lint.ok, lint.errors)
+
+
+class TestRaceAndTUI(unittest.TestCase):
+    def test_board_loader_event_log_and_tui_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            board_file = tdp / "board.json"
+            fixture = json.loads((ROOT / "tests" / "fixtures" / "sample_notcover6.json").read_text(encoding="utf-8"))
+            board_file.write_text(json.dumps({"units": [fixture]}), encoding="utf-8")
+            rows = fetch_board(str(board_file))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["id"], "L-fixture-1")
+
+            ev = EventLog(tdp / "runs" / "events.jsonl")
+            ev.emit(worker="w1", unit_id="L-fixture-1", solver="notcover6", phase="done", status="verified", elapsed_s=1.5, detail="2558 B")
+
+            import os
+            old_led = os.environ.get("ZAMA_LEDGER")
+            old_runs = os.environ.get("ZAMA_RUNS_DIR")
+            try:
+                os.environ["ZAMA_LEDGER"] = str(tdp / "ledger.sqlite")
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                cfg = load_config(ROOT)
+                snap = render_snapshot_text(cfg)
+                self.assertIn("ZAMA LIVE", snap)
+                self.assertIn("L-fixture-1", snap)
+                self.assertIn("solvers=10", snap)
+            finally:
+                if old_led is None:
+                    os.environ.pop("ZAMA_LEDGER", None)
+                else:
+                    os.environ["ZAMA_LEDGER"] = old_led
+                if old_runs is None:
+                    os.environ.pop("ZAMA_RUNS_DIR", None)
+                else:
+                    os.environ["ZAMA_RUNS_DIR"] = old_runs
 
 
 class TestConfig(unittest.TestCase):

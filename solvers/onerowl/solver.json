@@ -1,0 +1,21 @@
+{
+  "name": "onerowl",
+  "family": "L-meta-onerow-livel",
+  "description": "5x5 one-active-row-and-column LiveL+gkey solver (k=2..12)",
+  "match_regex": "On one active row and one active column, table \\d+ needs exactly VALUE",
+  "build": [
+    "c++",
+    "-O3",
+    "-std=c++20",
+    "one_livel.cpp",
+    "-o",
+    "one_livel"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 45
+}

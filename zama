@@ -14,8 +14,10 @@ if str(ROOT) not in sys.path:
 
 from zama_core.config import load_config
 from zama_core.ledger import Ledger
+from zama_core.race import run_race
 from zama_core.registry import SolverRegistry
 from zama_core.runner import process_row, run_loop
+from zama_core.tui import render_snapshot_text, run_tui
 from zama_core.upstream import UpstreamBridge, prelint_lean
 
 
@@ -148,6 +150,30 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_race(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    return run_race(
+        cfg,
+        workers=args.workers,
+        lean_slots=args.lean_slots,
+        submit=args.submit,
+        standalone_lean=args.standalone,
+        once=args.once,
+        poll_s=args.poll,
+        board_source=args.board,
+        skip_claimed=not args.include_claimed,
+        max_units=args.max_units,
+    )
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    if args.snapshot or not sys.stdout.isatty():
+        print(render_snapshot_text(cfg))
+        return 0
+    return run_tui(cfg, refresh_s=args.refresh)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="zama", description="Zama: reproducible pequalnp.com research harness")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -184,6 +210,23 @@ def main() -> int:
     ip = sub.add_parser("import", help="Import peer receipts from JSONL (deduplicated)")
     ip.add_argument("in_path", help="Input .jsonl file")
     ip.set_defaults(func=cmd_import)
+
+    rcp = sub.add_parser("race", help="Parallel board scanner + claimed-PR filter + multi-worker solver/Lean pool")
+    rcp.add_argument("--workers", type=int, default=0, help="Concurrent solver workers (default: min(cpu, 8))")
+    rcp.add_argument("--lean-slots", type=int, default=0, help="Concurrent Lean check slots (default: min(workers, 4))")
+    rcp.add_argument("--submit", action="store_true", help="Submit verified proofs via tools/pnp.sh submit")
+    rcp.add_argument("--standalone", action="store_true", help="Check proofs with 'lake env lean' without desk lease")
+    rcp.add_argument("--once", action="store_true", help="Scan board once and exit")
+    rcp.add_argument("--poll", type=int, default=5, help="Board poll interval in seconds")
+    rcp.add_argument("--board", help="Local JSON board file or custom board URL")
+    rcp.add_argument("--include-claimed", action="store_true", help="Do not skip units with open rival PRs")
+    rcp.add_argument("--max-units", type=int, default=0, help="Cap units processed per board pass (0 = unlimited)")
+    rcp.set_defaults(func=cmd_race)
+
+    uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
+    uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")
+    uip.add_argument("--refresh", type=float, default=1.0, help="TUI refresh interval in seconds")
+    uip.set_defaults(func=cmd_ui)
 
     args = p.parse_args()
     return int(args.func(args))

@@ -1,0 +1,14 @@
+{
+  "name": "andcount",
+  "family": "L-lib-andcount",
+  "description": "Partial-function AND-gate lower bound via maximum independent set",
+  "match_regex": "Partial-function AND count of the graph on \\d+ vertices with edges .+: every circuit has at least \\d+ gates",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30
+}

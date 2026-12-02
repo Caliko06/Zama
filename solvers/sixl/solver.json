@@ -1,0 +1,21 @@
+{
+  "name": "sixl",
+  "family": "L-meta-6x6-monotone",
+  "description": "6x6 monotone one-active-row-and-column LiveL+gkey DAG solver",
+  "match_regex": "Six-by-six table \\d+ on one active row and one active column needs exactly VALUE",
+  "build": [
+    "c++",
+    "-O3",
+    "-std=c++20",
+    "six_livel.cpp",
+    "-o",
+    "six_livel"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 90
+}

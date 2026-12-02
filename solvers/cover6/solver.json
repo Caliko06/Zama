@@ -1,0 +1,14 @@
+{
+  "name": "cover6",
+  "family": "L-lib-cover6",
+  "description": "Exact minimum axis-aligned subcube cover for 6-bit tables",
+  "match_regex": "Six-bit table with low word \\d+ and high word \\d+ has an exact cover by at most \\d+ axis-aligned subcubes",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30
+}
