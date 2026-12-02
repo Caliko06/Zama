@@ -1,6 +1,7 @@
 """Portable supervisor watchdog + Lean RSS/timeout guard (macOS & Linux)."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from typing import IO
 
 from .config import Config
 from .race import EventLog
@@ -124,6 +126,8 @@ class Supervisor:
         self.max_lean_secs = max_lean_secs
         self.events = EventLog(cfg.runs_dir / "events.jsonl")
         self.pids_path = cfg.runs_dir / "pids.json"
+        self.lock_path = cfg.runs_dir / ".supervisor.lock"
+        self._lock_fp: IO[str] | None = None
         self._stop = False
 
         zama_cli = str(cfg.root / "zama")
@@ -205,7 +209,36 @@ class Supervisor:
                     m.proc.kill()
         self._write_pids()
 
+    def acquire_lock(self) -> bool:
+        """Acquire exclusive non-blocking flock so only one Supervisor runs per runs_dir."""
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fp = self.lock_path.open("a+", encoding="utf-8")
+        try:
+            fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fp.close()
+            return False
+        fp.seek(0)
+        fp.truncate()
+        fp.write(f"{os.getpid()}\n")
+        fp.flush()
+        self._lock_fp = fp
+        return True
+
+    def release_lock(self) -> None:
+        if self._lock_fp is not None:
+            try:
+                fcntl.flock(self._lock_fp.fileno(), fcntl.LOCK_UN)
+                self._lock_fp.close()
+            except OSError:
+                pass
+            self._lock_fp = None
+
     def run_forever(self, interval_s: float = 5.0) -> int:
+        if not self.acquire_lock():
+            print(f"[watch] supervisor already running (lock held: {self.lock_path})", file=sys.stderr)
+            return 0
+
         def _sig(_signum: int, _frame: object) -> None:
             self._stop = True
 
@@ -219,4 +252,68 @@ class Supervisor:
                     self.tick()
         finally:
             self.stop_all()
+            self.release_lock()
         return 0
+
+
+def is_supervisor_running(cfg: Config) -> bool:
+    """Return True if a Supervisor currently holds runs/.supervisor.lock."""
+    lock_path = cfg.runs_dir / ".supervisor.lock"
+    if not lock_path.is_file():
+        return False
+    fp = lock_path.open("a+", encoding="utf-8")
+    try:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        fp.close()
+
+
+def ensure_supervisor_running(
+    cfg: Config,
+    *,
+    workers: int = 4,
+    lean_slots: int = 2,
+    submit_slots: int = 1,
+    submit: bool = False,
+    enable_autoprobe: bool = True,
+    enable_distill: bool = True,
+    wait_s: float = 2.0,
+) -> bool:
+    """Start detached `zama watch` if not already running. Returns True if newly started."""
+    if is_supervisor_running(cfg):
+        return False
+    log_dir = cfg.runs_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        str(cfg.root / "zama"),
+        "watch",
+        "--workers", str(workers),
+        "--lean-slots", str(lean_slots),
+        "--submit-slots", str(submit_slots),
+    ]
+    if submit:
+        cmd.append("--submit")
+    if not enable_autoprobe:
+        cmd.append("--no-autoprobe")
+    if not enable_distill:
+        cmd.append("--no-distill")
+    log_f = (log_dir / "supervisor.log").open("a", encoding="utf-8")
+    subprocess.Popen(
+        cmd,
+        cwd=str(cfg.root),
+        stdin=subprocess.DEVNULL,
+        stdout=log_f,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if is_supervisor_running(cfg):
+            break
+        time.sleep(0.05)
+    return True

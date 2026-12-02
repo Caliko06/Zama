@@ -213,6 +213,46 @@ def _read_pids(pids_path: Path) -> dict[str, Any]:
         return {}
 
 
+_SQL_STATE_MAP: dict[str, tuple[str, str, bool]] = {
+    "DISCOVERED": ("gen", "queued", True),
+    "SOLVING": ("gen", "running", True),
+    "QUEUED_LEAN": ("queue", "waiting", True),
+    "VERIFYING": ("check", "checking", True),
+    "QUEUED_SUBMIT": ("submit", "waiting", True),
+    "SUBMITTING": ("submit", "submitting", True),
+    "VERIFIED_PENDING_SUBMIT": ("submit", "submit_fail", False),
+    "VERIFIED": ("pr", "verified", False),
+    "SUBMITTED": ("pr", "submitted", False),
+    "PR_EXISTS": ("submit", "pr_exists", False),
+    "FAILED_PERMANENT": ("check", "lean_fail", False),
+}
+
+
+def _rows_from_ledger_units(unit_rows: list[dict[str, Any]], now_ts: float) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    active: list[dict[str, Any]] = []
+    merged: list[dict[str, Any]] = []
+    for u in unit_rows:
+        st_key = str(u.get("state") or "")
+        phase, status, is_act = _SQL_STATE_MAP.get(st_key, ("gen", st_key.lower(), False))
+        started = float(u.get("started_at") or u.get("updated_at") or now_ts)
+        updated = float(u.get("updated_at") or now_ts)
+        row = {
+            "unit_id": str(u.get("unit_id") or ""),
+            "solver": str(u.get("solver") or ""),
+            "phase": phase,
+            "status": status,
+            "worker": str(u.get("worker") or ""),
+            "detail": str(u.get("detail") or ""),
+            "epoch": updated,
+            "_is_active": is_act,
+            "_elapsed": max(0.0, (now_ts - started) if is_act else (updated - started)),
+        }
+        merged.append(row)
+        if is_act:
+            active.append(row)
+    return active, merged
+
+
 def collect_snapshot(cfg: Config) -> dict[str, Any]:
     reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
     ledger = Ledger(cfg.ledger_path)
@@ -220,11 +260,15 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         summary = ledger.summary()
         v_hr, s_hr = _throughput_last_hour(ledger)
         recent_receipts = ledger.recent(8)
+        sql_units = ledger.recent_units(done_window_s=DONE_TTL_SECS, limit=30)
     finally:
         ledger.close()
     raw_events = _read_recent_events(cfg.runs_dir / "events.jsonl", limit=200)
-    active_units = extract_active_units(raw_events)
-    pipeline_rows = extract_pipeline_rows(raw_events)
+    if sql_units:
+        active_units, pipeline_rows = _rows_from_ledger_units(sql_units, time.time())
+    else:
+        active_units = extract_active_units(raw_events)
+        pipeline_rows = extract_pipeline_rows(raw_events)
     events = list(reversed(raw_events))[:18]
     pids = _read_pids(cfg.runs_dir / "pids.json")
     return {

@@ -639,9 +639,10 @@ class TestActiveBugFixes(unittest.TestCase):
             board = tdp / "board.json"
             rows = [{"id": f"L-zd-{i}", "title": f"Unmatched alien circuit {i}"} for i in range(5)]
             board.write_text(json.dumps(rows), encoding="utf-8")
-            old = {k: os.environ.get(k) for k in ("PNP_REPO", "ZAMA_RUNS_DIR", "ZAMA_ZERODAY_HOOK")}
+            old = {k: os.environ.get(k) for k in ("PNP_REPO", "ZAMA_LEDGER", "ZAMA_RUNS_DIR", "ZAMA_ZERODAY_HOOK")}
             try:
                 os.environ["PNP_REPO"] = str(tdp / "missing_repo")
+                os.environ["ZAMA_LEDGER"] = str(tdp / "led.sqlite")
                 os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
                 os.environ["ZAMA_ZERODAY_HOOK"] = ""
                 cfg = load_config(ROOT)
@@ -651,6 +652,140 @@ class TestActiveBugFixes(unittest.TestCase):
                 self.assertTrue(qpath.is_file())
                 rec = json.loads(qpath.read_text(encoding="utf-8").strip())
                 self.assertEqual(rec["count"], 5)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class TestAutonomousFramework(unittest.TestCase):
+    def test_sqlite_wal_explicit_tables_and_tui_direct_read(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            led = Ledger(tdp / "ledger.sqlite")
+            mode = led._conn.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(str(mode).lower(), "wal")
+
+            lp = tdp / "proof.lean"
+            lp.write_text("import Mathlib\n", encoding="utf-8")
+            led.upsert_unit("L-wal-1", state="VERIFYING", solver="value6", lean_path=str(lp), worker="l1", detail="1200 B")
+            led.upsert_unit("L-wal-2", state="VERIFIED_PENDING_SUBMIT", solver="value6", lean_path=str(lp), worker="s1", detail="retry")
+            led.upsert_wave("w123", state="ZERODAY", signature="Alien <N>", open_count=7, sample_id="L-a-1")
+            led.upsert_node("air", "angel@air", healthy=False, down_until=9999999999.0, last_error="timeout")
+
+            self.assertEqual([u["unit_id"] for u in led.active_units()], ["L-wal-1"])
+            self.assertEqual([u["unit_id"] for u in led.pending_submit_units()], ["L-wal-2"])
+            self.assertEqual(len(led.list_waves("ZERODAY")), 1)
+            self.assertEqual(led.list_nodes()[0]["healthy"], 0)
+            led.close()
+
+            old = {k: os.environ.get(k) for k in ("ZAMA_LEDGER", "ZAMA_RUNS_DIR")}
+            try:
+                os.environ["ZAMA_LEDGER"] = str(tdp / "ledger.sqlite")
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                snap = render_snapshot_text(load_config(ROOT))
+                self.assertIn("L-wal-1", snap)
+                self.assertIn("checking", snap)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_supervisor_flock_single_instance(self) -> None:
+        from zama_core.watch import Supervisor, is_supervisor_running
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            old = os.environ.get("ZAMA_RUNS_DIR")
+            try:
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                cfg = load_config(ROOT)
+                s1 = Supervisor(cfg)
+                s2 = Supervisor(cfg)
+                self.assertFalse(is_supervisor_running(cfg))
+                self.assertTrue(s1.acquire_lock())
+                self.assertTrue(is_supervisor_running(cfg))
+                self.assertFalse(s2.acquire_lock())
+                s1.release_lock()
+                self.assertFalse(is_supervisor_running(cfg))
+                self.assertTrue(s2.acquire_lock())
+                s2.release_lock()
+            finally:
+                if old is None:
+                    os.environ.pop("ZAMA_RUNS_DIR", None)
+                else:
+                    os.environ["ZAMA_RUNS_DIR"] = old
+
+    def test_remote_solver_single_multiplexed_ssh_call(self) -> None:
+        import base64
+        from unittest.mock import patch
+        from zama_core.fleet import FleetNode, run_remote_solver
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            row_p = tdp / "L-meta-1.row.json"
+            row_p.write_text('{"id": "L-meta-1"}', encoding="utf-8")
+            lean_bytes = b"import Mathlib\ntheorem t : True := trivial\n"
+            fake_out = json.dumps({
+                "ok": True,
+                "name": "L_meta_1.lean",
+                "b64": base64.b64encode(lean_bytes).decode("ascii"),
+                "stdout": "OK L_meta_1.lean\n",
+                "stderr": "",
+            })
+
+            class _Proc:
+                returncode = 0
+                stdout = fake_out
+                stderr = ""
+
+            node = FleetNode("air", "angel@air", weight=4)
+            with patch("zama_core.fleet.subprocess.run", return_value=_Proc()) as mock_run:
+                res = run_remote_solver(node, "value6", row_p, tdp / "out", 30)
+                self.assertEqual(mock_run.call_count, 1)
+                self.assertIsNotNone(res)
+                assert res is not None and res.lean_path is not None
+                self.assertTrue(res.ok)
+                self.assertEqual(res.lean_path.read_bytes(), lean_bytes)
+
+    def test_decoupled_race_pipeline_end_to_end(self) -> None:
+        from unittest.mock import patch
+        from zama_core.race import run_race
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            fake_repo = tdp / "pequalnp"
+            (fake_repo / "tools").mkdir(parents=True)
+            (fake_repo / "tools" / "pnp.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fixture = json.loads((ROOT / "tests" / "fixtures" / "sample_notcover6.json").read_text(encoding="utf-8"))
+            board = tdp / "board.json"
+            board.write_text(json.dumps({"units": [fixture]}), encoding="utf-8")
+            old = {k: os.environ.get(k) for k in ("PNP_REPO", "ZAMA_LEDGER", "ZAMA_RUNS_DIR")}
+            try:
+                os.environ["PNP_REPO"] = str(fake_repo)
+                os.environ["ZAMA_LEDGER"] = str(tdp / "led.sqlite")
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                cfg = load_config(ROOT)
+                with patch("zama_core.upstream.UpstreamBridge.check_standalone_lean", return_value=CommandResult(0, "", "", 0.05)):
+                    rc = run_race(cfg, workers=2, lean_slots=1, once=True, board_source=str(board), skip_claimed=False)
+                self.assertEqual(rc, 0)
+                led = Ledger(cfg.ledger_path)
+                try:
+                    u = led.get_unit("L-fixture-1")
+                    self.assertIsNotNone(u)
+                    assert u is not None
+                    self.assertEqual(u["state"], "VERIFIED")
+                    self.assertEqual(u["solver"], "notcover6")
+                finally:
+                    led.close()
             finally:
                 for k, v in old.items():
                     if v is None:

@@ -1,14 +1,16 @@
 """Parallel race engine (board scanner + claimed PR filter + concurrent solver/Lean pool)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import queue
 import re
 import subprocess
 import threading
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -245,178 +247,339 @@ def run_race(
         return 1
 
     events = EventLog(cfg.runs_dir / "events.jsonl")
-    lean_sem = threading.Semaphore(n_lean)
-    submit_sem = threading.Semaphore(n_submit)
     ledger_lock = threading.Lock()
     ledger = Ledger(cfg.ledger_path)
     retry_tracker = SolverRetryTracker(cfg.root / "solvers")
     fleet_health = FleetHealth()
     seen_board_ids: set[str] = set()
+    in_flight_lock = threading.Lock()
+    in_flight: set[str] = set()
+    seq_gen = count()
+    is_live_board = not (board_source and Path(board_source).is_file())
 
-    def handle_one(idx: int, row: dict[str, Any]) -> Receipt:
-        wname = f"w{(idx % n_workers) + 1}"
-        unit_id = row_unit_id(row)
-        matches = registry.match(row)
-        if not matches:
-            return Receipt(unit_id, "unmatched", sha256_text(row_statement_text(row)), "none", "none", "no_solver", None, 0.0)
+    # Decoupled 3-stage queues: solve_q -> lean_q (FastFirst: smallest .lean first) -> submit_q
+    solve_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
+    lean_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
+    submit_q: queue.Queue[Any] = queue.Queue()
 
-        # Hydrate full statement from desk if board only returned title/metadata
-        full_row = row
-        if "statement" not in row and "gaps" not in row and not (board_source and Path(board_source).is_file()):
-            hydrated = fetch_unit_detail(unit_id)
-            if hydrated:
-                full_row = hydrated
+    def _finish_inflight(unit_id: str) -> None:
+        with in_flight_lock:
+            in_flight.discard(unit_id)
 
-        stmt = row_statement_text(full_row)
-        stmt_hash = sha256_text(stmt)
-        run_dir = cfg.runs_dir / unit_id
-        run_dir.mkdir(parents=True, exist_ok=True)
-        row_path = run_dir / f"{unit_id}.row.json"
-        row_path.write_text(json.dumps(full_row, indent=2, sort_keys=True), encoding="utf-8")
+    def _print_rec(rec: Receipt) -> None:
+        print(
+            f"  {rec.unit_id:16s} | {rec.solver:10s} | {rec.status:12s} | "
+            f"{rec.elapsed_s:6.2f}s | {rec.failure_reason[:80]}",
+            flush=True,
+        )
 
-        target_node = fleet_health.select_healthy_node(fleet, unit_id)
-        for spec in matches:
-            with ledger_lock:
-                if ledger.has_failed(stmt_hash, spec.name):
+    def _solver_digest(spec_dir: Path) -> str:
+        parts: list[str] = []
+        for p in sorted(spec_dir.rglob("*")):
+            if p.is_file() and p.suffix in {".py", ".c", ".cpp", ".json"}:
+                try:
+                    st = p.stat()
+                    parts.append(f"{p.name}:{int(st.st_mtime)}:{st.st_size}")
+                except OSError:
+                    pass
+        return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+
+    def _solve_worker(wid: int) -> None:
+        wname = f"w{wid}"
+        while True:
+            item = solve_q.get()
+            _prio, _seq, row = item
+            if row is None:
+                solve_q.task_done()
+                return
+            unit_id = row_unit_id(row)
+            handed_off = False
+            try:
+                matches = registry.match(row)
+                if not matches:
                     continue
 
-            events.emit(worker=f"{wname}@{target_node.name}", unit_id=unit_id, solver=spec.name, phase="gen", status="running")
-            sres = None
-            if not target_node.is_local:
-                sres = run_remote_solver(target_node, spec.name, row_path, run_dir, spec.timeout_s)
-                if sres is None:
-                    fleet_health.mark_down(target_node)
-            if sres is None or not sres.ok:
-                sres = registry.run(spec, row_path, run_dir)
-            if not sres.ok or sres.lean_path is None:
-                retry_tracker.record_failure(spec.name, unit_id)
-                rec = Receipt(
-                    unit_id=unit_id,
-                    family=spec.family,
-                    statement_sha256=stmt_hash,
-                    solver=spec.name,
-                    provider="deterministic",
-                    status="solver_fail",
-                    lean_rc=None,
-                    elapsed_s=sres.elapsed_s,
-                    failure_reason=sres.reason,
-                )
-                with ledger_lock:
-                    ledger.record(rec)
-                events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
-                    status="solver_fail", elapsed_s=sres.elapsed_s, detail=sres.reason,
-                )
-                continue
+                full_row = row
+                if "statement" not in row and "gaps" not in row and is_live_board:
+                    hydrated = fetch_unit_detail(unit_id)
+                    if hydrated:
+                        full_row = hydrated
 
-            lint = prelint_lean(sres.lean_path)
-            proof_hash = sha256_file(sres.lean_path)
-            if not lint.ok:
-                reason = "; ".join(lint.errors[:3])
-                rec = Receipt(
-                    unit_id=unit_id,
-                    family=spec.family,
-                    statement_sha256=stmt_hash,
-                    solver=spec.name,
-                    provider="deterministic",
-                    status="lint_fail",
-                    lean_rc=1,
-                    elapsed_s=sres.elapsed_s,
-                    proof_sha256=proof_hash,
-                    failure_reason=reason,
-                    metadata={"size_bytes": lint.size_bytes, "lean_path": str(sres.lean_path)},
-                )
-                with ledger_lock:
-                    ledger.record(rec)
-                events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
-                    status="lint_fail", elapsed_s=sres.elapsed_s, detail=reason,
-                )
-                continue
+                stmt = row_statement_text(full_row)
+                stmt_hash = sha256_text(stmt)
+                run_dir = cfg.runs_dir / unit_id
+                run_dir.mkdir(parents=True, exist_ok=True)
+                row_path = run_dir / f"{unit_id}.row.json"
+                row_path.write_text(json.dumps(full_row, indent=2, sort_keys=True), encoding="utf-8")
 
-            events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="queue", status="waiting")
-            with lean_sem:
-                events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="check", status="checking")
+                target_node = fleet_health.select_healthy_node(fleet, unit_id)
+                for spec in matches:
+                    with ledger_lock:
+                        if ledger.has_failed(stmt_hash, spec.name):
+                            continue
+                        ledger.upsert_unit(
+                            unit_id,
+                            state="SOLVING",
+                            family=spec.family,
+                            statement_sha256=stmt_hash,
+                            solver=spec.name,
+                            solver_digest=_solver_digest(spec.directory),
+                            worker=f"{wname}@{target_node.name}",
+                            inc_attempt=True,
+                        )
+
+                    events.emit(worker=f"{wname}@{target_node.name}", unit_id=unit_id, solver=spec.name, phase="gen", status="running")
+                    sres = None
+                    if not target_node.is_local:
+                        sres = run_remote_solver(target_node, spec.name, row_path, run_dir, spec.timeout_s)
+                        if sres is None:
+                            fleet_health.mark_down(target_node)
+                            with ledger_lock:
+                                ledger.upsert_node(
+                                    target_node.name,
+                                    target_node.target,
+                                    healthy=False,
+                                    down_until=time.time() + fleet_health.cooldown_s,
+                                    last_error="remote solver failed/timeout",
+                                )
+                    if sres is None or not sres.ok:
+                        sres = registry.run(spec, row_path, run_dir)
+                    if not sres.ok or sres.lean_path is None:
+                        retry_tracker.record_failure(spec.name, unit_id)
+                        rec = Receipt(
+                            unit_id=unit_id,
+                            family=spec.family,
+                            statement_sha256=stmt_hash,
+                            solver=spec.name,
+                            provider="deterministic",
+                            status="solver_fail",
+                            lean_rc=None,
+                            elapsed_s=sres.elapsed_s,
+                            failure_reason=sres.reason,
+                        )
+                        with ledger_lock:
+                            ledger.record(rec)
+                            ledger.upsert_unit(unit_id, state="FAILED_PERMANENT", solver=spec.name, worker=wname, detail=sres.reason)
+                        events.emit(
+                            worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
+                            status="solver_fail", elapsed_s=sres.elapsed_s, detail=sres.reason,
+                        )
+                        _print_rec(rec)
+                        continue
+
+                    lint = prelint_lean(sres.lean_path)
+                    proof_hash = sha256_file(sres.lean_path)
+                    if not lint.ok:
+                        reason = "; ".join(lint.errors[:3])
+                        rec = Receipt(
+                            unit_id=unit_id,
+                            family=spec.family,
+                            statement_sha256=stmt_hash,
+                            solver=spec.name,
+                            provider="deterministic",
+                            status="lint_fail",
+                            lean_rc=1,
+                            elapsed_s=sres.elapsed_s,
+                            proof_sha256=proof_hash,
+                            failure_reason=reason,
+                            metadata={"size_bytes": lint.size_bytes, "lean_path": str(sres.lean_path)},
+                        )
+                        with ledger_lock:
+                            ledger.record(rec)
+                            ledger.upsert_unit(unit_id, state="FAILED_PERMANENT", solver=spec.name, worker=wname, detail=reason)
+                        events.emit(
+                            worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
+                            status="lint_fail", elapsed_s=sres.elapsed_s, detail=reason,
+                        )
+                        _print_rec(rec)
+                        continue
+
+                    # Hand off to FastFirst Lean queue (smallest proof first) without blocking solver slot
+                    with ledger_lock:
+                        ledger.upsert_unit(
+                            unit_id,
+                            state="QUEUED_LEAN",
+                            solver=spec.name,
+                            lean_path=str(sres.lean_path),
+                            worker=wname,
+                            detail=f"{lint.size_bytes} B",
+                        )
+                    events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="queue", status="waiting", detail=f"{lint.size_bytes} B")
+                    lean_q.put((lint.size_bytes, next(seq_gen), {
+                        "unit_id": unit_id,
+                        "family": spec.family,
+                        "stmt_hash": stmt_hash,
+                        "solver": spec.name,
+                        "lean_path": sres.lean_path,
+                        "proof_hash": proof_hash,
+                        "size_bytes": lint.size_bytes,
+                        "solve_elapsed_s": sres.elapsed_s,
+                    }))
+                    handed_off = True
+                    break
+            finally:
+                if not handed_off:
+                    _finish_inflight(unit_id)
+                solve_q.task_done()
+
+    def _lean_worker(lid: int) -> None:
+        wname = f"l{lid}"
+        while True:
+            item = lean_q.get()
+            _size, _seq, job = item
+            if job is None:
+                lean_q.task_done()
+                return
+            unit_id = job["unit_id"]
+            handed_off = False
+            try:
+                with ledger_lock:
+                    ledger.upsert_unit(unit_id, state="VERIFYING", solver=job["solver"], worker=wname, detail=f"{job['size_bytes']} B")
+                events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="check", status="checking")
                 use_standalone = standalone_lean or solve_ahead
                 chk = (
-                    bridge.check_standalone_lean(sres.lean_path)
+                    bridge.check_standalone_lean(job["lean_path"])
                     if use_standalone
-                    else bridge.check(unit_id, sres.lean_path)
+                    else bridge.check(unit_id, job["lean_path"])
                 )
+                total_elapsed = job["solve_elapsed_s"] + chk.elapsed_s
+                if chk.rc != 0:
+                    err = (chk.stderr.strip() or chk.stdout.strip() or f"rc={chk.rc}")[:400]
+                    rec = Receipt(
+                        unit_id=unit_id,
+                        family=job["family"],
+                        statement_sha256=job["stmt_hash"],
+                        solver=job["solver"],
+                        provider="deterministic",
+                        status="lean_fail",
+                        lean_rc=chk.rc,
+                        elapsed_s=total_elapsed,
+                        proof_sha256=job["proof_hash"],
+                        failure_reason=err,
+                        metadata={"size_bytes": job["size_bytes"], "lean_path": str(job["lean_path"])},
+                    )
+                    with ledger_lock:
+                        ledger.record(rec)
+                        ledger.upsert_unit(unit_id, state="FAILED_PERMANENT", solver=job["solver"], worker=wname, detail=err)
+                    events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="check", status="lean_fail", elapsed_s=total_elapsed, detail=err)
+                    _print_rec(rec)
+                    continue
 
-            if chk.rc != 0:
-                err = (chk.stderr.strip() or chk.stdout.strip() or f"rc={chk.rc}")[:400]
+                if submit and not standalone_lean:
+                    with ledger_lock:
+                        ledger.upsert_unit(
+                            unit_id,
+                            state="QUEUED_SUBMIT",
+                            solver=job["solver"],
+                            lean_path=str(job["lean_path"]),
+                            worker=wname,
+                            detail=f"{job['size_bytes']} B",
+                        )
+                    job["total_elapsed_s"] = total_elapsed
+                    submit_q.put(job)
+                    handed_off = True
+                else:
+                    rec = Receipt(
+                        unit_id=unit_id,
+                        family=job["family"],
+                        statement_sha256=job["stmt_hash"],
+                        solver=job["solver"],
+                        provider="deterministic",
+                        status="verified",
+                        lean_rc=0,
+                        elapsed_s=total_elapsed,
+                        proof_sha256=job["proof_hash"],
+                        metadata={"size_bytes": job["size_bytes"], "lean_path": str(job["lean_path"])},
+                    )
+                    with ledger_lock:
+                        ledger.record(rec)
+                        ledger.upsert_unit(unit_id, state="VERIFIED", solver=job["solver"], worker=wname, detail=f"{job['size_bytes']} B")
+                    events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="pr", status="verified", elapsed_s=total_elapsed, detail=f"{job['size_bytes']} B")
+                    _print_rec(rec)
+            finally:
+                if not handed_off:
+                    _finish_inflight(unit_id)
+                lean_q.task_done()
+
+    def _submit_worker(sid: int) -> None:
+        wname = f"s{sid}"
+        while True:
+            job = submit_q.get()
+            if job is None:
+                submit_q.task_done()
+                return
+            unit_id = job["unit_id"]
+            try:
+                status = "verified"
+                unit_state = "VERIFIED_PENDING_SUBMIT"
+                next_retry = 0.0
+                submit_detail = f"{job['size_bytes']} B"
+                if skip_claimed and is_live_board and has_existing_pr(unit_id):
+                    status = "pr_exists"
+                    unit_state = "PR_EXISTS"
+                    submit_detail = "dropped: PR already exists on GitHub/desk"
+                    events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="pr_exists", detail=submit_detail)
+                else:
+                    with ledger_lock:
+                        ledger.upsert_unit(unit_id, state="SUBMITTING", solver=job["solver"], worker=wname, detail=submit_detail)
+                    events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="submitting")
+                    sub = (
+                        bridge.submit_ahead(unit_id, job["lean_path"])
+                        if solve_ahead
+                        else bridge.submit(unit_id, job["lean_path"])
+                    )
+                    if sub.rc == 0:
+                        status = "submitted"
+                        unit_state = "SUBMITTED"
+                    else:
+                        status = "verified"
+                        unit_state = "VERIFIED_PENDING_SUBMIT"
+                        next_retry = time.time() + 15.0
+                        submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
+                        events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail)
+
                 rec = Receipt(
                     unit_id=unit_id,
-                    family=spec.family,
-                    statement_sha256=stmt_hash,
-                    solver=spec.name,
+                    family=job["family"],
+                    statement_sha256=job["stmt_hash"],
+                    solver=job["solver"],
                     provider="deterministic",
-                    status="lean_fail",
-                    lean_rc=chk.rc,
-                    elapsed_s=sres.elapsed_s + chk.elapsed_s,
-                    proof_sha256=proof_hash,
-                    failure_reason=err,
-                    metadata={"size_bytes": lint.size_bytes, "lean_path": str(sres.lean_path)},
+                    status=status,
+                    lean_rc=0,
+                    elapsed_s=job.get("total_elapsed_s", 0.0),
+                    proof_sha256=job.get("proof_hash", ""),
+                    metadata={"size_bytes": job["size_bytes"], "lean_path": str(job["lean_path"])},
                 )
                 with ledger_lock:
                     ledger.record(rec)
-                events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="check",
-                    status="lean_fail", elapsed_s=rec.elapsed_s, detail=err,
-                )
-                continue
-
-            status = "verified"
-            submit_detail = f"{lint.size_bytes} B"
-            if submit and not standalone_lean:
-                is_live_board = not (board_source and Path(board_source).is_file())
-                if skip_claimed and is_live_board and has_existing_pr(unit_id):
-                    status = "pr_exists"
-                    submit_detail = "dropped: PR already exists on GitHub/desk"
-                    events.emit(
-                        worker=wname, unit_id=unit_id, solver=spec.name, phase="submit",
-                        status="pr_exists", detail=submit_detail,
+                    ledger.upsert_unit(
+                        unit_id,
+                        state=unit_state,
+                        solver=job["solver"],
+                        lean_path=str(job["lean_path"]),
+                        worker=wname,
+                        detail=submit_detail,
+                        next_retry_at=next_retry,
                     )
-                else:
-                    events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="submitting")
-                    with submit_sem:
-                        sub = (
-                            bridge.submit_ahead(unit_id, sres.lean_path)
-                            if solve_ahead
-                            else bridge.submit(unit_id, sres.lean_path)
-                        )
-                    if sub.rc == 0:
-                        status = "submitted"
-                    else:
-                        status = "verified"
-                        submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
-                        events.emit(
-                            worker=wname, unit_id=unit_id, solver=spec.name, phase="submit",
-                            status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail,
-                        )
+                events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="pr", status=status, elapsed_s=rec.elapsed_s, detail=submit_detail)
+                _print_rec(rec)
+            finally:
+                _finish_inflight(unit_id)
+                submit_q.task_done()
 
-            rec = Receipt(
-                unit_id=unit_id,
-                family=spec.family,
-                statement_sha256=stmt_hash,
-                solver=spec.name,
-                provider="deterministic",
-                status=status,
-                lean_rc=0,
-                elapsed_s=sres.elapsed_s + chk.elapsed_s,
-                proof_sha256=proof_hash,
-                metadata={"size_bytes": lint.size_bytes, "lean_path": str(sres.lean_path)},
-            )
-            with ledger_lock:
-                ledger.record(rec)
-            events.emit(
-                worker=wname, unit_id=unit_id, solver=spec.name, phase="pr",
-                status=status, elapsed_s=rec.elapsed_s, detail=submit_detail,
-            )
-            return rec
-
-        return Receipt(unit_id, "unmatched", stmt_hash, "none", "none", "no_solver", None, 0.0)
+    threads: list[threading.Thread] = []
+    for i in range(1, n_workers + 1):
+        t = threading.Thread(target=_solve_worker, args=(i,), name=f"solve-{i}", daemon=True)
+        t.start()
+        threads.append(t)
+    for i in range(1, n_lean + 1):
+        t = threading.Thread(target=_lean_worker, args=(i,), name=f"lean-{i}", daemon=True)
+        t.start()
+        threads.append(t)
+    for i in range(1, n_submit + 1):
+        t = threading.Thread(target=_submit_worker, args=(i,), name=f"submit-{i}", daemon=True)
+        t.start()
+        threads.append(t)
 
     try:
         while True:
@@ -433,8 +596,33 @@ def run_race(
                 with ledger_lock:
                     for sname, uids in retry_by_solver.items():
                         ledger.clear_failures(sname, uids)
+
+            # Re-enqueue verified proofs whose submit failed transiently (skip solve + Lean!)
+            if submit and not standalone_lean:
+                with ledger_lock:
+                    pending_subs = ledger.pending_submit_units()
+                for urow in pending_subs:
+                    uid = str(urow["unit_id"])
+                    lp = Path(str(urow["lean_path"]))
+                    if not lp.is_file():
+                        continue
+                    with in_flight_lock:
+                        if uid in in_flight:
+                            continue
+                        in_flight.add(uid)
+                    submit_q.put({
+                        "unit_id": uid,
+                        "family": str(urow.get("family") or ""),
+                        "stmt_hash": str(urow.get("statement_sha256") or ""),
+                        "solver": str(urow.get("solver") or ""),
+                        "lean_path": lp,
+                        "proof_hash": sha256_file(lp),
+                        "size_bytes": lp.stat().st_size,
+                        "total_elapsed_s": 0.0,
+                    })
+
             board = fetch_board(board_source)
-            claimed = fetch_claimed_units() if (skip_claimed and not (board_source and Path(board_source).is_file())) else set()
+            claimed = fetch_claimed_units() if (skip_claimed and is_live_board) else set()
             with ledger_lock:
                 done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
 
@@ -444,6 +632,9 @@ def run_race(
                 uid = row_unit_id(row)
                 if uid in done_ids or uid in claimed:
                     continue
+                with in_flight_lock:
+                    if uid in in_flight:
+                        continue
                 if registry.match(row):
                     candidates.append(row)
                     if seen_board_ids and uid not in seen_board_ids:
@@ -451,9 +642,12 @@ def run_race(
 
             seen_board_ids.update(row_unit_id(r) for r in board)
 
-            # Prioritize freshly dropped units and lowest value_max (easiest first)
             fresh_set = set(fresh_ids)
-            candidates.sort(key=lambda r: (0 if row_unit_id(r) in fresh_set else 1, -int(r.get("points") or r.get("weight") or 0), int(r.get("value_max") or r.get("vmax") or 999)))
+            candidates.sort(key=lambda r: (
+                0 if row_unit_id(r) in fresh_set else 1,
+                -int(r.get("points") or r.get("weight") or 0),
+                int(r.get("value_max") or r.get("vmax") or 999),
+            ))
 
             if burst_claim > 0 and submit and fresh_ids and not standalone_lean:
                 for uid in fresh_ids[:burst_claim]:
@@ -463,19 +657,35 @@ def run_race(
             if max_units > 0:
                 candidates = candidates[:max_units]
 
+            enqueued = 0
+            for idx, row in enumerate(candidates):
+                uid = row_unit_id(row)
+                with in_flight_lock:
+                    if uid in in_flight:
+                        continue
+                    in_flight.add(uid)
+                solve_q.put((idx, next(seq_gen), row))
+                enqueued += 1
+
             print(
-                f"[race] board={len(board)} claimed_skip={len(claimed)} matched={len(candidates)} "
-                f"fresh={len(fresh_ids)} workers={n_workers} lean={n_lean} submit={n_submit} fleet={len(fleet)}"
+                f"[race] board={len(board)} claimed_skip={len(claimed)} enqueued={enqueued} "
+                f"inflight={len(in_flight)} fresh={len(fresh_ids)} workers={n_workers} lean={n_lean} submit={n_submit} fleet={len(fleet)}",
+                flush=True,
             )
-            if candidates:
-                with ThreadPoolExecutor(max_workers=n_workers) as pool:
-                    futs = [pool.submit(handle_one, i, row) for i, row in enumerate(candidates)]
-                    for fut in as_completed(futs):
-                        rec = fut.result()
-                        print(f"  {rec.unit_id:16s} | {rec.solver:10s} | {rec.status:12s} | {rec.elapsed_s:6.2f}s | {rec.failure_reason[:80]}")
 
             if once:
+                solve_q.join()
+                lean_q.join()
+                submit_q.join()
                 return 0
             time.sleep(poll_s)
     finally:
+        for _ in range(n_workers):
+            solve_q.put((10**12, next(seq_gen), None))
+        for _ in range(n_lean):
+            lean_q.put((10**12, next(seq_gen), None))
+        for _ in range(n_submit):
+            submit_q.put(None)
+        for t in threads:
+            t.join(timeout=2.0)
         ledger.close()

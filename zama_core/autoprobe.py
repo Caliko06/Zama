@@ -16,6 +16,7 @@ from typing import Any
 
 from .config import Config
 from .distill import find_unknown_families
+from .ledger import Ledger
 from .race import EventLog, fetch_board, fetch_unit_detail
 from .registry import SolverRegistry, SolverSpec, row_statement_text, row_unit_id
 from .upstream import UpstreamBridge, prelint_lean
@@ -263,29 +264,63 @@ def run_autoprobe(
 ) -> int:
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     events = EventLog(cfg.runs_dir / "events.jsonl")
-    seen: set[str] = set()
+    ledger = Ledger(cfg.ledger_path)
     last_solvers_mt = _solvers_max_mtime(cfg.root / "solvers")
+    # Hydrate already-probed waves from SQLite so restarts never waste time re-probing unchanged waves
+    seen: set[str] = {
+        str(w["wave_hash"])
+        for w in ledger.list_waves()
+        if w.get("state") == "COVERED" or float(w.get("solver_mtime") or 0.0) >= last_solvers_mt
+    }
 
-    while True:
-        cur_mt = _solvers_max_mtime(cfg.root / "solvers")
-        if cur_mt > last_solvers_mt:
-            if seen:
-                print(f"[autoprobe] solver files updated -> evicting {len(seen)} cached wave(s) for re-probe", flush=True)
-                seen.clear()
-            last_solvers_mt = cur_mt
-        reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
-        board = fetch_board(board_source)
-        unknowns = find_unknown_families(reg, board, min_open=min_open)
-        print(f"[autoprobe] board={len(board)} uncovered_waves={len(unknowns)}")
-        for sig, rows in unknowns:
-            wh = wave_hash(sig)
-            if wh in seen:
-                continue
-            seen.add(wh)
-            ok, msg = probe_wave(cfg, reg, bridge, sig, rows, events=events, verify_lean=bridge.is_ready()[0])
-            if not ok:
-                record_zeroday_wave(cfg, wh, rows, msg)
-            print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
-        if once:
-            return 0
-        time.sleep(poll_s)
+    try:
+        while True:
+            cur_mt = _solvers_max_mtime(cfg.root / "solvers")
+            if cur_mt > last_solvers_mt:
+                if seen:
+                    print(f"[autoprobe] solver files updated -> evicting {len(seen)} cached wave(s) for re-probe", flush=True)
+                    seen.clear()
+                last_solvers_mt = cur_mt
+            reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
+            board = fetch_board(board_source)
+            unknowns = find_unknown_families(reg, board, min_open=min_open)
+            print(f"[autoprobe] board={len(board)} uncovered_waves={len(unknowns)}")
+            for sig, rows in unknowns:
+                wh = wave_hash(sig)
+                if wh in seen:
+                    continue
+                seen.add(wh)
+                ok, msg = probe_wave(cfg, reg, bridge, sig, rows, events=events, verify_lean=bridge.is_ready()[0])
+                sample = rows[0] if rows else {}
+                if ok:
+                    m_sol = re.search(r"solver=(\S+)", msg)
+                    ledger.upsert_wave(
+                        wh,
+                        state="COVERED",
+                        signature=sig,
+                        match_regex=title_to_regex(str(sample.get("title") or sig)),
+                        solver=m_sol.group(1) if m_sol else "",
+                        open_count=len(rows),
+                        sample_id=row_unit_id(sample),
+                        title=str(sample.get("title") or ""),
+                        reason=msg,
+                        solver_mtime=cur_mt,
+                    )
+                else:
+                    record_zeroday_wave(cfg, wh, rows, msg)
+                    ledger.upsert_wave(
+                        wh,
+                        state="ZERODAY",
+                        signature=sig,
+                        open_count=len(rows),
+                        sample_id=row_unit_id(sample),
+                        title=str(sample.get("title") or ""),
+                        reason=msg,
+                        solver_mtime=cur_mt,
+                    )
+                print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
+            if once:
+                return 0
+            time.sleep(poll_s)
+    finally:
+        ledger.close()

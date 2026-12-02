@@ -1,7 +1,9 @@
 """Multi-node SSH fleet manager with deterministic work partitioning."""
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import re
 import subprocess
 import time
@@ -150,6 +152,24 @@ def probe_node(node: FleetNode, timeout_s: int = 6) -> tuple[bool, str]:
         return False, str(exc)[:100]
 
 
+_REMOTE_SOLVE_PY = (
+    "import base64,json,os,re,subprocess,sys,tempfile\n"
+    "d=json.load(sys.stdin)\n"
+    "sdir=os.path.expanduser('~/Zama/solvers/'+d['solver'])\n"
+    "with tempfile.TemporaryDirectory(prefix='zama_r_') as td:\n"
+    " rj=os.path.join(td,d['row_name'])\n"
+    " open(rj,'wb').write(base64.b64decode(d['row_b64']))\n"
+    " p=subprocess.run([sys.executable,'solve.py',rj,td],cwd=sdir,capture_output=True,text=True)\n"
+    " m=re.search(r'^OK\\s+(\\S+)',p.stdout,re.M) if p.returncode==0 else None\n"
+    " lp=m.group(1) if m else ''\n"
+    " if lp and not os.path.isabs(lp): lp=os.path.join(sdir,lp)\n"
+    " if m and os.path.isfile(lp):\n"
+    "  print(json.dumps({'ok':True,'name':os.path.basename(lp),'b64':base64.b64encode(open(lp,'rb').read()).decode(),'stdout':p.stdout,'stderr':p.stderr}))\n"
+    " else:\n"
+    "  print(json.dumps({'ok':False,'rc':p.returncode,'stdout':p.stdout[-400:],'stderr':p.stderr[-400:]}))\n"
+)
+
+
 def run_remote_solver(
     node: FleetNode,
     solver_name: str,
@@ -157,34 +177,32 @@ def run_remote_solver(
     out_dir: Path,
     timeout_s: int,
 ) -> SolveResult | None:
-    """Offload a deterministic solver invocation to a remote SSH FleetNode."""
+    """Offload a deterministic solver invocation to a remote SSH FleetNode in 1 multiplexed SSH round-trip."""
     if node.is_local:
         return None
-    remote_tmp = f"/tmp/zama_{row_path.stem}"
     t0 = time.monotonic()
     try:
-        subprocess.run([*node.ssh_args(), f"mkdir -p {remote_tmp}"], check=True, capture_output=True, timeout=15)
-        subprocess.run([*node.scp_args(), str(row_path), f"{node.target}:{remote_tmp}/row.json"], check=True, capture_output=True, timeout=15)
+        payload = json.dumps({
+            "solver": solver_name,
+            "row_name": row_path.name,
+            "row_b64": base64.b64encode(row_path.read_bytes()).decode("ascii"),
+        })
         proc = subprocess.run(
-            [*node.ssh_args(), f"cd ~/Zama/solvers/{solver_name} && python3 solve.py {remote_tmp}/row.json {remote_tmp}"],
+            [*node.ssh_args(), "python3", "-c", _REMOTE_SOLVE_PY],
+            input=payload,
             capture_output=True,
             text=True,
-            timeout=timeout_s,
+            timeout=timeout_s + 15,
         )
         elapsed = time.monotonic() - t0
-        if proc.returncode != 0:
+        if proc.returncode != 0 or not proc.stdout.strip():
             return None
-        m = re.search(r"^OK\s+(\S+)", proc.stdout, re.MULTILINE)
-        if not m:
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        if not res.get("ok") or not res.get("b64"):
             return None
-        rpath = m.group(1)
-        local_dst = out_dir / Path(rpath).name
-        subprocess.run([*node.scp_args(), f"{node.target}:{rpath}", str(local_dst)], check=True, capture_output=True, timeout=20)
-        return SolveResult(True, solver_name, local_dst, elapsed, proc.stdout, proc.stderr)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        local_dst = out_dir / str(res["name"])
+        local_dst.write_bytes(base64.b64decode(res["b64"]))
+        return SolveResult(True, solver_name, local_dst, elapsed, str(res.get("stdout") or ""), str(res.get("stderr") or ""))
     except Exception:
         return None
-    finally:
-        try:
-            subprocess.run([*node.ssh_args(), f"rm -rf {remote_tmp}"], capture_output=True, timeout=5)
-        except Exception:
-            pass
