@@ -21,6 +21,9 @@ HERE = Path(__file__).resolve().parent
 CGP_BIN = HERE / "cgp6"
 CGP_SRC = HERE / "cgp6.c"
 GEN10 = HERE / "gen10_dev.py"
+LOWU_PY = HERE / "lowu_k11.py"
+LOWU_BIN = HERE / "lowu_gen"
+LOWU_SRC = HERE / "lowu_gen.c"
 
 T0 = time.monotonic()
 
@@ -31,8 +34,46 @@ def log(msg: str) -> None:
 
 def ensure_cgp() -> Path:
     if not CGP_BIN.is_file() or CGP_BIN.stat().st_mtime < CGP_SRC.stat().st_mtime:
-        subprocess.check_call(["cc", "-O3", str(CGP_SRC), "-o", str(CGP_BIN)])
+        tmp = HERE / f".cgp6.{os.getpid()}.tmp"
+        subprocess.check_call(["cc", "-O3", str(CGP_SRC), "-o", str(tmp)])
+        os.replace(tmp, CGP_BIN)
     return CGP_BIN
+
+
+def ensure_lowu() -> Path | None:
+    if not LOWU_SRC.is_file():
+        return None
+    if not LOWU_BIN.is_file() or LOWU_BIN.stat().st_mtime < LOWU_SRC.stat().st_mtime:
+        tmp = HERE / f".lowu_gen.{os.getpid()}.tmp"
+        subprocess.check_call(["cc", "-O3", str(LOWU_SRC), "-o", str(tmp)])
+        os.replace(tmp, LOWU_BIN)
+    return LOWU_BIN
+
+
+def run_lowu(num: str, table: int, k: int, gates: list[list[int]], out_dir: Path, tl: float = 8.0) -> tuple[bool, Path | None, str]:
+    if not LOWU_PY.is_file() or ensure_lowu() is None:
+        return False, None, "lowu_k11 unavailable"
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+        json.dump(gates, tf)
+        gpath = tf.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-I", str(LOWU_PY), str(num), str(table), str(k), "--gates", gpath, "--out", str(out_dir), "--tl", str(tl)],
+            capture_output=True,
+            text=True,
+            timeout=tl + 10.0,
+        )
+        out_lean = out_dir / f"V_meta_{num}__k{k}.lean"
+        if proc.returncode == 0 and out_lean.is_file():
+            return True, out_lean, proc.stderr
+        return False, None, (proc.stderr or proc.stdout).strip()
+    except subprocess.TimeoutExpired:
+        return False, None, "lowu_k11 timeout"
+    finally:
+        try:
+            os.remove(gpath)
+        except OSError:
+            pass
 
 
 def extract_unit_and_table(row: dict, row_path: str) -> tuple[str, int, int]:
@@ -170,18 +211,25 @@ def main() -> int:
 
     k, gates = found
     log(f"cgp6 UB k={k}")
-    ok, lean_path, err = run_gen10(num, table, k, gates, out_dir, tl=tl)
+    # 1. Ultra-fast LowU + Markov-1/2 native C engine (~0.1-2s for k=9,10,11,12, ~250KB)
+    lowu_tl = float(os.environ.get("V6_LOWU_TL", "6.0"))
+    ok, lean_path, err = run_lowu(num, table, k, gates, out_dir, tl=lowu_tl)
+    # 2. Fallback to gen10_dev slice-cut engine (handles monotone functions & edge cases)
+    if not ok:
+        ok, lean_path, err = run_gen10(num, table, k, gates, out_dir, tl=tl)
     if not ok and "524288" in err:
         log(f"k={k} exceeded 512KB limit; retrying gen10 with GEN_POOL_ROUNDS=2")
         os.environ["GEN_POOL_ROUNDS"] = "2"
         ok, lean_path, err = run_gen10(num, table, k, gates, out_dir, tl=tl)
-    if not ok and k > 1 and ("not minimal" in err.lower() or "counterexample" in err.lower() or "circuit exists" in err.lower()):
+    if not ok and k > 1 and ("not minimal" in err.lower() or "counterexample" in err.lower() or "circuit exists" in err.lower() or "lowu_gen" in err.lower()):
         log(f"k={k} not minimal; retrying cgp6 at k={k-1}")
         retry = cgp_find_k(table, k - 1, float(os.environ.get("V6_CGP_RETRY", "4.0")), workers=workers)
         if retry is not None:
             k, gates = retry
             log(f"cgp6 retry UB k={k}")
-            ok, lean_path, err = run_gen10(num, table, k, gates, out_dir, tl=tl)
+            ok, lean_path, err = run_lowu(num, table, k, gates, out_dir, tl=lowu_tl)
+            if not ok:
+                ok, lean_path, err = run_gen10(num, table, k, gates, out_dir, tl=tl)
 
     if ok and lean_path is not None:
         log(f"OK k={k} bytes={lean_path.stat().st_size}")
