@@ -113,9 +113,12 @@ class TestVerbatimStatusAndAlerts(unittest.TestCase):
 
             os.environ["ZAMA_NO_OSASCRIPT"] = "1"
             try:
-                notify_new_wave(cfg, whash="abc123", kind="ZERODAY", count=14, sample_title="New graph family")
+                first = notify_new_wave(cfg, whash="abc123", kind="ZERODAY", count=14, sample_title="New graph family")
+                dup = notify_new_wave(cfg, whash="abc123", kind="ZERODAY", count=14, sample_title="New graph family")
             finally:
                 os.environ.pop("ZAMA_NO_OSASCRIPT", None)
+            self.assertIsNotNone(first)
+            self.assertIsNone(dup)  # Deduped: never notifies twice for the same wave
             wa = read_last_wave_alert(cfg)
             self.assertEqual(wa["whash"], "abc123")
             self.assertEqual(wa["count"], 14)

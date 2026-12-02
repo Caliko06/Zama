@@ -261,7 +261,7 @@ def run_autoprobe(
     board_source: str | None = None,
     min_open: int = 2,
     once: bool = True,
-    poll_s: int = 10,
+    poll_s: int = 30,
 ) -> int:
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     events = EventLog(cfg.runs_dir / "events.jsonl")
@@ -273,6 +273,7 @@ def run_autoprobe(
         for w in ledger.list_waves()
         if w.get("state") == "COVERED" or float(w.get("solver_mtime") or 0.0) >= last_solvers_mt
     }
+    first_scan = True
 
     try:
         while True:
@@ -283,9 +284,17 @@ def run_autoprobe(
                     seen.clear()
                 last_solvers_mt = cur_mt
             reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
-            board = fetch_board(board_source)
+            try:
+                board = fetch_board(board_source)
+            except Exception as e:
+                backoff = min(120, max(poll_s * 2, 30))
+                print(f"[autoprobe] board fetch error ({e}) — backing off {backoff}s", flush=True)
+                if once:
+                    return 0
+                time.sleep(backoff)
+                continue
             unknowns = find_unknown_families(reg, board, min_open=min_open)
-            print(f"[autoprobe] board={len(board)} uncovered_waves={len(unknowns)}")
+            print(f"[autoprobe] board={len(board)} uncovered_waves={len(unknowns)}", flush=True)
             for sig, rows in unknowns:
                 wh = wave_hash(sig)
                 if wh in seen:
@@ -293,6 +302,9 @@ def run_autoprobe(
                 seen.add(wh)
                 ok, msg = probe_wave(cfg, reg, bridge, sig, rows, events=events, verify_lean=bridge.is_ready()[0])
                 sample = rows[0] if rows else {}
+                # Only fire desktop notifications for genuinely NEW waves appearing after initial baseline scan
+                # and with >= 5 open units (suppress historical backlog & tiny stragglers)
+                should_notify = (not first_scan) and len(rows) >= 5
                 if ok:
                     m_sol = re.search(r"solver=(\S+)", msg)
                     sol_name = m_sol.group(1) if m_sol else ""
@@ -308,14 +320,15 @@ def run_autoprobe(
                         reason=msg,
                         solver_mtime=cur_mt,
                     )
-                    notify_new_wave(
-                        cfg,
-                        whash=wh,
-                        kind="COVERED",
-                        count=len(rows),
-                        sample_title=str(sample.get("title") or sig),
-                        solver=sol_name,
-                    )
+                    if should_notify:
+                        notify_new_wave(
+                            cfg,
+                            whash=wh,
+                            kind="COVERED",
+                            count=len(rows),
+                            sample_title=str(sample.get("title") or sig),
+                            solver=sol_name,
+                        )
                 else:
                     record_zeroday_wave(cfg, wh, rows, msg)
                     ledger.upsert_wave(
@@ -328,14 +341,16 @@ def run_autoprobe(
                         reason=msg,
                         solver_mtime=cur_mt,
                     )
-                    notify_new_wave(
-                        cfg,
-                        whash=wh,
-                        kind="ZERODAY",
-                        count=len(rows),
-                        sample_title=str(sample.get("title") or sig),
-                    )
-                print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
+                    if should_notify:
+                        notify_new_wave(
+                            cfg,
+                            whash=wh,
+                            kind="ZERODAY",
+                            count=len(rows),
+                            sample_title=str(sample.get("title") or sig),
+                        )
+                print(f"  [{'OK  ' if ok else 'MISS'}] {msg}", flush=True)
+            first_scan = False
             if once:
                 return 0
             time.sleep(poll_s)

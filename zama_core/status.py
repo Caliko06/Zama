@@ -14,6 +14,8 @@ from .config import Config
 RUNTIME_STATUS_FILE = "runtime_status.json"
 PREFS_FILE = "prefs.json"
 WAVE_ALERT_FILE = "last_wave_alert.json"
+NOTIFIED_WAVES_FILE = "notified_waves.json"
+DEFAULT_NOTIFY_COOLDOWN_S = 60.0
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -180,22 +182,40 @@ def notify_new_wave(
     count: int,
     sample_title: str,
     solver: str = "",
-) -> dict[str, Any]:
-    """Persist new-wave alert and fire non-blocking desktop notification if enabled."""
+    cooldown_s: float = DEFAULT_NOTIFY_COOLDOWN_S,
+) -> dict[str, Any] | None:
+    """Persist new-wave alert and fire at most one deduped, rate-limited desktop notification."""
+    state_path = cfg.runs_dir / NOTIFIED_WAVES_FILE
+    state = _read_json(state_path)
+    seen_hashes: list[str] = list(state.get("whashes") or [])
+    if whash in seen_hashes:
+        return None  # Already notified for this wave — never re-spam
+
+    now = time.time()
+    last_os_ts = float(state.get("last_os_notify_ts") or 0.0)
+
     payload = {
         "whash": whash,
         "kind": kind,
         "count": count,
         "sample_title": " ".join(sample_title.split())[:140],
         "solver": solver,
-        "ts": time.time(),
+        "ts": now,
     }
     _atomic_write_json(cfg.runs_dir / WAVE_ALERT_FILE, payload)
 
-    if not is_wave_notify_enabled(cfg):
-        return payload
+    seen_hashes.append(whash)
+    # Keep bounded history of last 500 wave hashes
+    state["whashes"] = seen_hashes[-500:]
 
-    if platform.system() == "Darwin" and not os.environ.get("ZAMA_NO_OSASCRIPT"):
+    should_fire_os = (
+        is_wave_notify_enabled(cfg)
+        and (now - last_os_ts) >= max(0.0, cooldown_s)
+        and platform.system() == "Darwin"
+        and not os.environ.get("ZAMA_NO_OSASCRIPT")
+    )
+    if should_fire_os:
+        state["last_os_notify_ts"] = now
         title = f"Zama: New Wave ({kind})"
         body = f"{count} units: {payload['sample_title'][:90]}"
         safe_title = title.replace('"', '\\"')
@@ -208,4 +228,6 @@ def notify_new_wave(
             )
         except Exception:
             pass
+
+    _atomic_write_json(state_path, state)
     return payload
