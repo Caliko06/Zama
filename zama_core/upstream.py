@@ -1,0 +1,174 @@
+"""Upstream pequalnp.com integration (tools/pnp.sh + CONTRIBUTING.md pre-lint)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+MAX_PROOF_BYTES = 524_288  # 512 KiB hard limit in pequalnp CONTRIBUTING.md
+ALLOWED_LIMIT_OPTIONS = frozenset({
+    "maxHeartbeats",
+    "maxRecDepth",
+    "synthInstance.maxHeartbeats",
+    "synthInstance.maxSize",
+})
+
+
+@dataclass
+class LintResult:
+    ok: bool
+    errors: list[str]
+    size_bytes: int
+
+
+def prelint_lean(path: Path) -> LintResult:
+    """Fast local check enforcing pequalnp CONTRIBUTING.md & tools/pnp.sh rules."""
+    errors: list[str] = []
+    if not path.is_file():
+        return LintResult(False, [f"missing file: {path}"], 0)
+
+    raw = path.read_bytes()
+    size = len(raw)
+    if size >= MAX_PROOF_BYTES:
+        errors.append(f"file size {size} >= {MAX_PROOF_BYTES} bytes (512 KiB limit)")
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return LintResult(False, [f"not valid UTF-8: {e}"], size)
+
+    lines = text.splitlines()
+    in_imports = True
+    for lineno, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if in_imports:
+            if stripped.startswith("import "):
+                if any(tok in stripped for tok in ("public ", "meta ", "module ")):
+                    errors.append(f"L{lineno}: disallowed import modifier")
+                continue
+            elif stripped == "":
+                in_imports = False
+            else:
+                in_imports = False
+
+        if not in_imports and re.search(r"\bimport\b", line):
+            errors.append(f"L{lineno}: word 'import' forbidden after import block")
+
+        if re.search(r"\bsorry\b", line):
+            errors.append(f"L{lineno}: 'sorry' is forbidden")
+
+        if re.search(r"\bnative_decide\b", line):
+            errors.append(f"L{lineno}: 'native_decide' is forbidden")
+
+        if re.match(r"^\s*set_option\b", line):
+            m = re.match(r"^\s*set_option\s+([A-Za-z0-9_.]+)\s+\S+\s+in\s*$", line)
+            if not m:
+                errors.append(f"L{lineno}: set_option must use 'set_option <opt> <val> in'")
+            elif m.group(1) not in ALLOWED_LIMIT_OPTIONS:
+                errors.append(f"L{lineno}: disallowed option '{m.group(1)}' (only 4 limit options allowed)")
+
+    return LintResult(len(errors) == 0, errors, size)
+
+
+@dataclass
+class CommandResult:
+    rc: int
+    stdout: str
+    stderr: str
+    elapsed_s: float
+
+
+class UpstreamBridge:
+    """Thin wrapper around <PNP_REPO>/tools/pnp.sh."""
+
+    def __init__(self, pnp_repo: Path, handle: str = "", model: str = "deterministic") -> None:
+        self.pnp_repo = pnp_repo
+        self.pnp_sh = pnp_repo / "tools" / "pnp.sh"
+        self.handle = handle
+        self.model = model
+
+    def is_ready(self) -> tuple[bool, str]:
+        if not self.pnp_repo.is_dir():
+            return False, f"PNP_REPO not found: {self.pnp_repo}"
+        if not self.pnp_sh.is_file():
+            return False, f"tools/pnp.sh not found in {self.pnp_repo}"
+        return True, str(self.pnp_sh)
+
+    def _env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        if self.handle:
+            env["PNP_HANDLE"] = self.handle
+        if self.model:
+            env["PNP_MODEL"] = self.model
+        return env
+
+    def _run(self, args: list[str], timeout_s: int = 300) -> CommandResult:
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                [str(self.pnp_sh), *args],
+                cwd=str(self.pnp_repo),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+        except subprocess.TimeoutExpired as e:
+            return CommandResult(
+                124,
+                (e.stdout or "") if isinstance(e.stdout, str) else "",
+                f"timeout after {timeout_s}s",
+                time.monotonic() - t0,
+            )
+
+    def next_unit(self, unit_id: str | None = None, hard: bool = False) -> tuple[dict[str, Any] | None, CommandResult]:
+        args = ["next"]
+        if unit_id:
+            args += ["--unit", unit_id]
+        elif hard:
+            args += ["--hard"]
+        res = self._run(args, timeout_s=60)
+        if res.rc != 0:
+            return None, res
+        # Parse unit id from pnp.sh output and load the held receipt JSON
+        m = re.search(r"\b(L-[a-zA-Z0-9_-]+)\b", res.stdout)
+        if not m:
+            return None, res
+        uid = m.group(1)
+        held_dir = self.pnp_repo / ".pnp" / "held"
+        for cand in (held_dir / f"{uid}.json", held_dir / f"{uid}.sent.json"):
+            if cand.is_file():
+                return json.loads(cand.read_text(encoding="utf-8")), res
+        return {"id": uid, "raw_output": res.stdout}, res
+
+    def check(self, unit_id: str, lean_file: Path, timeout_s: int = 180) -> CommandResult:
+        return self._run(["check", unit_id, str(lean_file.resolve())], timeout_s=timeout_s)
+
+    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 180) -> CommandResult:
+        """Verify a standalone .lean file directly using upstream Lean toolchain (no desk lease needed)."""
+        t0 = time.monotonic()
+        lean_dir = self.pnp_repo / "lean"
+        try:
+            proc = subprocess.run(
+                ["lake", "env", "lean", str(lean_file.resolve())],
+                cwd=str(lean_dir),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+        except subprocess.TimeoutExpired:
+            return CommandResult(124, "", f"lean timeout after {timeout_s}s", time.monotonic() - t0)
+
+    def submit(self, unit_id: str, lean_file: Path, timeout_s: int = 120) -> CommandResult:
+        return self._run(["submit", unit_id, str(lean_file.resolve())], timeout_s=timeout_s)
+
+    def release(self, unit_id: str, reason: str = "no_solver") -> CommandResult:
+        return self._run(["release", unit_id, reason], timeout_s=60)

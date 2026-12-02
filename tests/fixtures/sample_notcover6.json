@@ -1,0 +1,7 @@
+{
+  "id": "L-fixture-1",
+  "module": "PEqualNP.Outside.L_fixture_1",
+  "file": "lean/PEqualNP/Outside/L_fixture_1.lean",
+  "imports": ["Mathlib"],
+  "statement": "¬(let code : (Fin 6 → Bool) → Nat := fun x => ∑ i : Fin 6, if x i then 2 ^ (i : Nat) else 0; ∃ cover : Finset (Fin 6 → Fin 3), cover.card ≤ 2 ∧ ∀ x : Fin 6 → Bool, Nat.testBit ((4105 : Nat) + (0 : Nat) * 4294967296) (code x) = true ↔ ∃ cube ∈ cover, ∀ i : Fin 6, cube i = (2 : Fin 3) ∨ cube i = (if x i then 1 else 0))"
+}

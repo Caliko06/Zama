@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+runs/
+ledger.sqlite
+ledger.sqlite-journal
+ledger.sqlite-wal
+ledger.sqlite-shm
+*.jsonl
+solvers/foud6/foud6
+.DS_Store

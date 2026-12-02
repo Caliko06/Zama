@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Zama CLI: lightweight, reproducible, model-agnostic research harness for pequalnp.com."""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from zama_core.config import load_config
+from zama_core.ledger import Ledger
+from zama_core.registry import SolverRegistry
+from zama_core.runner import process_row, run_loop
+from zama_core.upstream import UpstreamBridge, prelint_lean
+
+
+def cmd_init(_args: argparse.Namespace) -> int:
+    env_path = ROOT / ".env"
+    example = ROOT / ".env.example"
+    if env_path.exists():
+        print(f"Already exists: {env_path}")
+        return 0
+    shutil.copyfile(example, env_path)
+    print(f"Created {env_path} from .env.example")
+    print("Next: edit .env (set PNP_REPO and PNP_HANDLE) then run ./zama doctor")
+    return 0
+
+
+def cmd_doctor(_args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+    registry = SolverRegistry(ROOT / "solvers")
+
+    checks = [
+        ("python3", True, sys.version.split()[0]),
+        ("c++", shutil.which("c++") is not None, shutil.which("c++") or "not found (needed for C++ solvers)"),
+        ("lake", shutil.which("lake") is not None, shutil.which("lake") or "not found (run tools/pnp.sh setup)"),
+        ("gh", shutil.which("gh") is not None, shutil.which("gh") or "not found (needed only for --submit)"),
+        ("upstream", *bridge.is_ready()),
+        ("solvers", len(registry.solvers) > 0, f"{len(registry.solvers)} registered"),
+        ("ai_providers", True, ",".join(cfg.ai_providers) if cfg.ai_providers else "deterministic-only"),
+        ("ledger", True, str(cfg.ledger_path)),
+    ]
+    failed = 0
+    for name, ok, detail in checks:
+        tag = "OK  " if ok else "FAIL"
+        if not ok:
+            failed += 1
+        print(f"[{tag}] {name:12s} {detail}")
+    return 1 if failed else 0
+
+
+def cmd_solvers(args: argparse.Namespace) -> int:
+    registry = SolverRegistry(ROOT / "solvers")
+    if args.build:
+        for name, ok, msg in registry.build_all():
+            print(f"[{'OK  ' if ok else 'FAIL'}] {name:12s} {msg}")
+        return 0
+    for s in registry.solvers:
+        print(f"- {s.name:12s} family={s.family:18s} timeout={s.timeout_s}s  {s.description}")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    if args.row:
+        row_path = Path(args.row).resolve()
+        row = json.loads(row_path.read_text(encoding="utf-8"))
+        registry = SolverRegistry(ROOT / "solvers")
+        bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+        ledger = Ledger(cfg.ledger_path)
+        try:
+            rec = process_row(cfg, registry, bridge, ledger, row, submit=False, standalone_lean=True)
+            print(f"{rec.unit_id} | solver={rec.solver} | status={rec.status} | {rec.elapsed_s:.2f}s | {rec.failure_reason}")
+            return 0 if rec.status == "verified" else 1
+        finally:
+            ledger.close()
+    return run_loop(cfg, once=args.once, submit=args.submit, unit_id=args.unit, hard=args.hard)
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    lean_path = Path(args.lean_file).resolve()
+    lint = prelint_lean(lean_path)
+    if not lint.ok:
+        print(f"[FAIL] pre-lint ({lint.size_bytes} B):")
+        for e in lint.errors:
+            print(f"  - {e}")
+        return 1
+    print(f"[OK  ] pre-lint ({lint.size_bytes} B)")
+
+    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+    ok, msg = bridge.is_ready()
+    if not ok:
+        print(f"[FAIL] upstream: {msg}")
+        return 1
+
+    res = bridge.check_standalone_lean(lean_path) if args.standalone else bridge.check(args.unit_id, lean_path)
+    if res.rc == 0:
+        print(f"[OK  ] lean verified in {res.elapsed_s:.2f}s")
+        return 0
+    print(f"[FAIL] lean rc={res.rc} ({res.elapsed_s:.2f}s)")
+    print((res.stderr or res.stdout).strip()[:800])
+    return res.rc
+
+
+def cmd_ledger(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    ledger = Ledger(cfg.ledger_path)
+    try:
+        s = ledger.summary()
+        print(f"Ledger: {cfg.ledger_path} ({s['total']} receipts)")
+        for status, count in s["by_status"].items():
+            print(f"  {status:18s} {count}")
+        if args.recent:
+            print("\nRecent:")
+            for r in ledger.recent(args.recent):
+                print(f"  {r['created_at']}  {r['unit_id']:16s}  {r['solver']:12s}  {r['status']:14s}  {r['elapsed_s']:.2f}s")
+    finally:
+        ledger.close()
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    ledger = Ledger(cfg.ledger_path)
+    try:
+        n = ledger.export_jsonl(Path(args.out_path))
+        print(f"Exported {n} receipts -> {args.out_path}")
+    finally:
+        ledger.close()
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    ledger = Ledger(cfg.ledger_path)
+    try:
+        added, skipped = ledger.import_jsonl(Path(args.in_path))
+        print(f"Imported {added} new receipts ({skipped} duplicates skipped) <- {args.in_path}")
+    finally:
+        ledger.close()
+    return 0
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="zama", description="Zama: reproducible pequalnp.com research harness")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init", help="Create .env from .env.example").set_defaults(func=cmd_init)
+    sub.add_parser("doctor", help="Check local environment, upstream repo, and solvers").set_defaults(func=cmd_doctor)
+
+    sp = sub.add_parser("solvers", help="List or build registered deterministic solvers")
+    sp.add_argument("--build", action="store_true", help="Compile native solvers")
+    sp.set_defaults(func=cmd_solvers)
+
+    rp = sub.add_parser("run", help="Run deterministic -> AI hybrid verification loop")
+    rp.add_argument("--once", action="store_true", help="Process a single unit and exit")
+    rp.add_argument("--submit", action="store_true", help="Submit verified proofs via tools/pnp.sh submit")
+    rp.add_argument("--unit", help="Request a specific unit id from desk")
+    rp.add_argument("--hard", action="store_true", help="Request a --hard unit from desk")
+    rp.add_argument("--row", help="Run locally on a saved .row.json fixture (no desk lease, standalone Lean)")
+    rp.set_defaults(func=cmd_run)
+
+    vp = sub.add_parser("verify", help="Independently pre-lint and Lean-check a proof file")
+    vp.add_argument("unit_id", help="Unit ID (e.g. L-lib-6312)")
+    vp.add_argument("lean_file", help="Path to .lean proof file")
+    vp.add_argument("--standalone", action="store_true", help="Verify with 'lake env lean' without a desk lease")
+    vp.set_defaults(func=cmd_verify)
+
+    lp = sub.add_parser("ledger", help="Show research ledger stats")
+    lp.add_argument("--recent", type=int, default=10, help="Number of recent receipts to display")
+    lp.set_defaults(func=cmd_ledger)
+
+    ep = sub.add_parser("export", help="Export ledger to portable JSONL")
+    ep.add_argument("out_path", help="Output .jsonl file")
+    ep.set_defaults(func=cmd_export)
+
+    ip = sub.add_parser("import", help="Import peer receipts from JSONL (deduplicated)")
+    ip.add_argument("in_path", help="Input .jsonl file")
+    ip.set_defaults(func=cmd_import)
+
+    args = p.parse_args()
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

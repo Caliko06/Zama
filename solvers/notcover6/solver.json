@@ -1,0 +1,9 @@
+{
+  "name": "notcover6",
+  "family": "L-lib-notcover6",
+  "description": "Pigeonhole clique / LP-dual lower bound for 6-bit subcube non-coverability",
+  "match_regex": "cover\\.card ≤ \\d+.*Nat\\.testBit \\(\\(\\d+ : Nat\\) \\+ \\(\\d+ : Nat\\) \\* 4294967296\\) \\(code x\\)",
+  "build": [],
+  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+  "timeout_s": 60
+}
