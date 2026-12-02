@@ -500,5 +500,70 @@ class TestBoardCoverageAndFleetHealth(unittest.TestCase):
         self.assertTrue(fh.is_healthy(remote, now=161.0))
 
 
+class TestShippingOnboardingPreflight(unittest.TestCase):
+    def test_ship_fails_fast_when_pnp_repo_missing(self) -> None:
+        import os, subprocess
+        with tempfile.TemporaryDirectory() as td:
+            env = os.environ.copy()
+            env["PNP_REPO"] = str(Path(td) / "nonexistent-pequalnp")
+            env["PNP_HANDLE"] = ""
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "zama"), "shipping", "--snapshot"],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("PNP_REPO not found", proc.stderr)
+            self.assertIn("./zama init", proc.stderr)
+
+    def test_ship_submit_requires_pnp_handle(self) -> None:
+        import os, subprocess
+        with tempfile.TemporaryDirectory() as td:
+            fake_repo = Path(td) / "pequalnp"
+            (fake_repo / "tools").mkdir(parents=True)
+            (fake_repo / "tools" / "pnp.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["PNP_REPO"] = str(fake_repo)
+            env["PNP_HANDLE"] = ""
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "zama"), "shipping", "--submit", "--snapshot"],
+                cwd=str(ROOT),
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("PNP_HANDLE", proc.stderr)
+
+    def test_build_missing_only_compiles_absent_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            s1 = tdp / "s_built"
+            s2 = tdp / "s_missing"
+            s1.mkdir()
+            s2.mkdir()
+            (s1 / "bin1").write_text("ok", encoding="utf-8")
+            (s1 / "solver.json").write_text(json.dumps({
+                "name": "s_built",
+                "match_regex": "never",
+                "command": ["python3", "solve.py"],
+                "build": ["false", "-o", "bin1"],
+            }), encoding="utf-8")
+            (s2 / "solver.json").write_text(json.dumps({
+                "name": "s_missing",
+                "match_regex": "never",
+                "command": ["python3", "solve.py"],
+                "build": [sys.executable, "-c", "import pathlib; pathlib.Path('bin2').write_text('ok')", "-o", "bin2"],
+            }), encoding="utf-8")
+            reg = SolverRegistry(tdp)
+            res = reg.build_missing()
+            self.assertEqual(len(res), 1)
+            self.assertEqual(res[0][0], "s_missing")
+            self.assertTrue(res[0][1])
+            self.assertTrue((s2 / "bin2").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

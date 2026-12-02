@@ -247,12 +247,41 @@ def cmd_distill(args: argparse.Namespace) -> int:
     )
 
 
+def _preflight_shipping(cfg, *, submit: bool) -> int:
+    """Validate repo/handle and auto-build missing native solvers before launching Shipping."""
+    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+    ok, msg = bridge.is_ready()
+    if not ok:
+        print(f"ERROR: {msg}", file=sys.stderr)
+        print("Setup required before running `./zama ship`:", file=sys.stderr)
+        print("  1. Clone the upstream proofs repo (containing tools/pnp.sh)", file=sys.stderr)
+        print("  2. Run `./zama init` and set PNP_REPO=/path/to/pequalnp in .env", file=sys.stderr)
+        print("  3. Verify with `./zama doctor`", file=sys.stderr)
+        return 1
+    if submit and not cfg.pnp_handle:
+        print("ERROR: `--submit` requires PNP_HANDLE in .env (your GitHub handle registered on pequalnp.com).", file=sys.stderr)
+        print("Set PNP_HANDLE=<handle> in .env, or omit `--submit` to run in local dry-run mode.", file=sys.stderr)
+        return 1
+    reg = SolverRegistry(ROOT / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
+    built = reg.build_missing()
+    if built:
+        ok_names = [name for name, bok, _ in built if bok]
+        bad = [(name, bmsg) for name, bok, bmsg in built if not bok]
+        if ok_names:
+            print(f"[zama] built missing native solver(s): {', '.join(ok_names)}")
+        for name, bmsg in bad:
+            print(f"[zama] WARN: failed to build solver '{name}' ({bmsg}); continuing with remaining solvers", file=sys.stderr)
+    return 0
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     if args.guard_only:
         killed = guard_lean_processes(args.max_rss_mb, args.max_lean_secs, dry_run=args.dry_run)
         print(f"lean-guard: {len(killed)} processes {'flagged' if args.dry_run else 'terminated'}")
         return 0
+    if _preflight_shipping(cfg, submit=args.submit) != 0:
+        return 1
     sup = Supervisor(
         cfg,
         workers=args.workers,
@@ -272,6 +301,8 @@ def cmd_ship(args: argparse.Namespace) -> int:
     import threading
 
     cfg = load_config(ROOT)
+    if _preflight_shipping(cfg, submit=args.submit) != 0:
+        return 1
     sup = Supervisor(
         cfg,
         workers=args.workers,

@@ -25,6 +25,15 @@ class SolverSpec:
         blob = row_statement_text(row)
         return re.search(self.match_regex, blob, re.DOTALL | re.MULTILINE) is not None
 
+    def build_target(self) -> Path | None:
+        """Return expected native binary path inferred from `-o <out>` in `build`, if any."""
+        if not self.build:
+            return None
+        for i, tok in enumerate(self.build):
+            if tok == "-o" and i + 1 < len(self.build):
+                return self.directory / self.build[i + 1]
+        return None
+
 
 @dataclass
 class SolveResult:
@@ -130,6 +139,30 @@ class SolverRegistry:
             )
             ok = proc.returncode == 0
             msg = "built" if ok else (proc.stderr.strip() or proc.stdout.strip() or f"rc={proc.returncode}")
+            results.append((s.name, ok, msg))
+        return results
+
+    def build_missing(self) -> list[tuple[str, bool, str]]:
+        """Compile only native solvers whose output binary is missing."""
+        results: list[tuple[str, bool, str]] = []
+        for s in self.solvers:
+            if not s.build:
+                continue
+            target = s.build_target()
+            if target is not None and target.is_file():
+                continue
+            try:
+                proc = subprocess.run(
+                    list(s.build),
+                    cwd=str(s.directory),
+                    capture_output=True,
+                    text=True,
+                )
+                ok = proc.returncode == 0
+                msg = "built" if ok else (proc.stderr.strip() or proc.stdout.strip() or f"rc={proc.returncode}")
+            except FileNotFoundError as exc:
+                ok = False
+                msg = f"compiler not found ({exc.filename})"
             results.append((s.name, ok, msg))
         return results
 
