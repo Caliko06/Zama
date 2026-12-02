@@ -141,7 +141,7 @@ class TestRaceAndTUI(unittest.TestCase):
                 snap = render_snapshot_text(cfg)
                 self.assertIn("ZAMA SHIPPING", snap)
                 self.assertIn("L-fixture-1", snap)
-                self.assertIn("solvers=11", snap)
+                self.assertIn("solvers=12", snap)
             finally:
                 if old_led is None:
                     os.environ.pop("ZAMA_LEDGER", None)
@@ -426,6 +426,13 @@ class TestValue6Solver(unittest.TestCase):
         spec = next(s for s in reg.solvers if s.name == "value6")
         self.assertTrue((spec.directory / "cgp6.c").is_file())
         self.assertTrue((spec.directory / "gen10_dev.py").is_file())
+
+    def test_value7_matches_fixture(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        row = json.loads((ROOT / "tests" / "fixtures" / "sample_value7.json").read_text(encoding="utf-8"))
+        self.assertIn("value7", [s.name for s in reg.match(row)])
+        spec = next(s for s in reg.solvers if s.name == "value7")
+        self.assertTrue((spec.directory / "ub7" / "cgp7.c").is_file())
 
     def test_value6_corpus_all_match(self) -> None:
         reg = SolverRegistry(ROOT / "solvers")

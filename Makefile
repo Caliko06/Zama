@@ -43,5 +43,5 @@ ship:
 	$(PYTHON) ./zama ship
 
 clean:
-	rm -f solvers/foud6/foud6 solvers/onerow/minc solvers/onerowl/one_livel solvers/sixl/six_livel solvers/value6/cgp6
+	rm -f solvers/foud6/foud6 solvers/onerow/minc solvers/onerowl/one_livel solvers/sixl/six_livel solvers/value6/cgp6 solvers/value7/ub7/cgp7
 	rm -rf work/ ledger/ .zama_run/

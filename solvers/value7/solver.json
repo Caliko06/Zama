@@ -1,0 +1,20 @@
+{
+  "name": "value7",
+  "family": "L-meta-value7",
+  "description": "Exact minimum AND/OR/NOT fan-in-two circuit size (HasCircuitSize 7) via native u128 CGP (cgp7.c) + LRAT-free cut oracle",
+  "match_regex": "The 7-input function with table \\d+ has an AND/OR/NOT circuit",
+  "build": [
+    "cc",
+    "-O3",
+    "ub7/cgp7.c",
+    "-o",
+    "ub7/cgp7"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 120
+}

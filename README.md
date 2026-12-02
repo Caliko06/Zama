@@ -82,11 +82,12 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 
 ---
 
-## Included Deterministic Solvers (11 plugins)
+## Included Deterministic Solvers (12 plugins)
 
 | Solver | Type | Target family |
 |---|---|---|
 | `value6` | C + Python + Lean | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`, native `u64` CGP + slice-cut kernel certificate) |
+| `value7` | C + Python + Lean | 7-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 7`, native `u128` CGP + LRAT-free cut oracle) |
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
 | `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via compact bitLane DAG |

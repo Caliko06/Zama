@@ -16,3 +16,7 @@ solvers/onerowl/one_livel
 solvers/sixl/six_livel
 
 solvers/value6/cgp6
+
+solvers/value7/ub7/cgp7
+
+solvers/value7/orc/w7/
