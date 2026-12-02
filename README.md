@@ -1,8 +1,15 @@
 # Zama
 
-**Open-source, model-agnostic Lean 4 theorem-proving harness for [pequalnp.com](https://pequalnp.com).**
+[![CI](https://github.com/Caliko06/Zama/actions/workflows/ci.yml/badge.svg)](https://github.com/Caliko06/Zama/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Caliko06/Zama?sort=semver)](https://github.com/Caliko06/Zama/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
+[![Lean 4](https://img.shields.io/badge/Lean-4-5C4EE5.svg)](https://lean-lang.org/)
+[![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
 
-Reproducible formal verification, zero-token deterministic solvers, zero-day wave autoprobing, pluggable AI agents (`ollama`, `openai`, `claude`, `codex`), and a verifiable research ledger for collaborative mathematical discovery.
+**Open-source, model-agnostic Lean 4 automated theorem-proving & formal verification harness for [pequalnp.com](https://pequalnp.com) (P vs NP).**
+
+Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circuit-complexity solvers, zero-day wave autoprobing, solve-ahead PR racing, multi-node SSH fleets, pluggable AI agents (`ollama`, `openai`, `claude`, `codex`), Shipping curses TUI, and a SHA-256 verifiable research ledger for collaborative mathematics.
 
 ---
 
@@ -140,3 +147,7 @@ make build && make test
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+<sub>Topics: Lean 4 automated theorem proving · formal verification · P vs NP · pequalnp.com harness · Boolean circuit complexity lower bounds · deterministic C++20 solvers · zero-dependency Python CLI · local LLM theorem prover (Ollama, OpenAI, Claude, Codex) · reproducible open-science ledger.</sub>

@@ -10,7 +10,40 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
-keywords = ["lean4", "formal-verification", "theorem-proving", "pequalnp", "p-vs-np"]
+keywords = [
+  "lean4",
+  "formal-verification",
+  "automated-theorem-proving",
+  "theorem-proving",
+  "pequalnp",
+  "p-vs-np",
+  "circuit-complexity",
+  "boolean-circuits",
+  "reproducible-research",
+  "ai-agents",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console :: Curses",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: C++",
+  "Topic :: Scientific/Engineering :: Mathematics",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/Caliko06/Zama"
+Repository = "https://github.com/Caliko06/Zama"
+Issues = "https://github.com/Caliko06/Zama/issues"
+Upstream = "https://pequalnp.com"
 
 [tool.setuptools]
 script-files = ["zama"]
