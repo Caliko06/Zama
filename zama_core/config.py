@@ -21,6 +21,7 @@ class Config:
     openai_api_key: str
     openai_model: str
     remote_worker: str
+    fleet_spec: str
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -70,4 +71,5 @@ def load_config(root: Path | None = None) -> Config:
         openai_api_key=get("OPENAI_API_KEY", ""),
         openai_model=get("OPENAI_MODEL", ""),
         remote_worker=get("ZAMA_REMOTE_WORKER", ""),
+        fleet_spec=get("ZAMA_FLEET", ""),
     )

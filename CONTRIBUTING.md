@@ -17,16 +17,19 @@ make doctor        # verifies python3, c++, lake, gh, and upstream repo
 
 | Module | Responsibility |
 |---|---|
-| `zama` | Unified CLI entry point (`init`, `doctor`, `solvers`, `run`, `verify`, `race`, `autoprobe`, `distill`, `watch`, `ship`, `ui`, `ledger`, `export`, `import`) |
+| `zama` | Unified CLI entry point (`init`, `doctor`, `solvers`, `run`, `verify`, `race`, `autoprobe`, `distill`, `watch`, `vigia`, `stealth`, `fleet`, `ship`, `ui`, `ledger`, `export`, `import`) |
 | `zama_core/config.py` | `.env` and environment variable loader |
 | `zama_core/registry.py` | Auto-discovers `solvers/*/solver.json` and hot-reloads `runs/auto_waves.json` |
-| `zama_core/upstream.py` | Thin wrapper around `<PNP_REPO>/tools/pnp.sh`, local pre-lint, and transient GitHub push retry |
+| `zama_core/upstream.py` | Thin wrapper around `<PNP_REPO>/tools/pnp.sh`, local pre-lint, solve-ahead (`next --proof-of` / `submit --unleased`), and transient GitHub push retry |
 | `zama_core/runner.py` | Sequential hybrid loop (deterministic solver -> optional AI fallback -> Lean -> ledger) |
-| `zama_core/race.py` | Parallel board scanner, claimed-PR filter, bounded Lean/submit semaphores, live event stream |
+| `zama_core/race.py` | Parallel solve-ahead board scanner, 0s wave priority & optional burst-claim, claimed-PR filter, bounded Lean/submit semaphores, stealth pause |
 | `zama_core/autoprobe.py` | Zero-day wave hunter: probes uncovered waves in isolated dirs, checks exact statement/imports/Lean, hot-registers matches |
 | `zama_core/distill.py` | AI-assisted solver synthesizer for genuinely novel families |
+| `zama_core/agents.py` | Model-agnostic AI provider adapters (`ollama`, `openai`, `claude`, `codex`) |
 | `zama_core/watch.py` | Portable process supervisor + Lean RSS/timeout guard (macOS & Linux) |
-| `zama_core/tui.py` | Zero-dependency curses dashboard with automatic stale-row expiry (150s) |
+| `zama_core/vigia.py` | Silent event-driven lookout (`CHAMBA`, `PIPE_CAIDO`, `SIN_GENERADOR`, `OCIOSO`, `DESPERTO`) + stealth mode helper |
+| `zama_core/fleet.py` | Multi-node SSH fleet parser, health probe, and deterministic weighted work partitioning |
+| `zama_core/tui.py` | Zero-dependency Shipping curses TUI with 5-stage progress bars, host telemetry, Gap Race comparator, stealth toggle, and 150s active-row TTL |
 | `zama_core/ledger.py` | Deduplicated SQLite receipt store + portable JSONL export/import |
 
 ## 3. Adding a Deterministic Solver Plugin

@@ -30,6 +30,9 @@ jobs:
           python3 ./zama --help > /dev/null
           python3 ./zama autoprobe --help > /dev/null
           python3 ./zama race --help > /dev/null
+          python3 ./zama vigia --help > /dev/null
+          python3 ./zama stealth status
+          python3 ./zama fleet
           python3 ./zama solvers
           python3 ./zama ui --snapshot
           python3 ./zama watch --guard-only --dry-run

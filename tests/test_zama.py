@@ -13,11 +13,13 @@ sys.path.insert(0, str(ROOT))
 from zama_core.autoprobe import check_imports_ok, check_statement_match, title_to_regex
 from zama_core.config import load_config
 from zama_core.distill import family_signature, find_unknown_families, slug_from_signature
+from zama_core.fleet import parse_fleet_spec, select_node
 from zama_core.ledger import Ledger, Receipt, sha256_text
 from zama_core.race import EventLog, fetch_board
 from zama_core.registry import SolverRegistry
-from zama_core.tui import extract_active_units, render_snapshot_text
+from zama_core.tui import compute_gap_race, extract_active_units, render_snapshot_text, render_stage_bar
 from zama_core.upstream import CommandResult, UpstreamBridge, prelint_lean
+from zama_core.vigia import evaluate_once, is_stealth, set_stealth
 from zama_core.watch import guard_lean_processes, parse_etime_seconds
 
 
@@ -137,7 +139,7 @@ class TestRaceAndTUI(unittest.TestCase):
                 os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
                 cfg = load_config(ROOT)
                 snap = render_snapshot_text(cfg)
-                self.assertIn("ZAMA LIVE", snap)
+                self.assertIn("ZAMA SHIPPING", snap)
                 self.assertIn("L-fixture-1", snap)
                 self.assertIn("solvers=10", snap)
             finally:
@@ -283,6 +285,79 @@ class TestSubmitRetryAndTuiExpiry(unittest.TestCase):
         ]
         active = extract_active_units(events, now=now, ttl_s=150.0)
         self.assertEqual([a["unit_id"] for a in active], ["L-live-2"])
+
+    def test_stage_bars_and_gap_race_verdicts(self) -> None:
+        self.assertIn("○", render_stage_bar("check", "checking"))
+        self.assertIn("●", render_stage_bar("pr", "submitted"))
+        self.assertIn("✗", render_stage_bar("check", "lean_fail"))
+
+        prs = [
+            {"title": "Prove L-meta-1", "author": {"login": "alice"}, "createdAt": "2026-12-01T10:00:00Z"},
+            {"title": "Prove L-meta-1", "author": {"login": "bob"}, "createdAt": "2026-12-01T10:00:25Z"},
+            {"title": "Prove L-meta-2", "author": {"login": "alice"}, "createdAt": "2026-12-01T10:01:00Z"},
+        ]
+        race = compute_gap_race("alice", prs)
+        by_uid = {r["unit_id"]: r for r in race}
+        self.assertEqual(by_uid["L-meta-1"]["verdict"], "LEAD")
+        self.assertEqual(by_uid["L-meta-1"]["delta_s"], 25)
+        self.assertEqual(by_uid["L-meta-2"]["verdict"], "ALONE")
+
+
+class TestShippingVigiaFleetAndSolveAhead(unittest.TestCase):
+    def test_fleet_parsing_and_deterministic_partition(self) -> None:
+        nodes = parse_fleet_spec("local:1,air@10.0.0.2:2,root@pod:24566:3")
+        self.assertEqual(len(nodes), 3)
+        self.assertEqual((nodes[0].name, nodes[0].weight), ("local", 1))
+        self.assertEqual((nodes[1].port, nodes[1].weight), (22, 2))
+        self.assertEqual((nodes[2].port, nodes[2].weight), (24566, 3))
+        n1 = select_node(nodes, "L-meta-42")
+        n2 = select_node(nodes, "L-meta-42")
+        self.assertEqual(n1, n2)
+
+    def test_solve_ahead_falls_back_to_unleased_when_lease_declined(self) -> None:
+        bridge = UpstreamBridge(ROOT)
+        seen_cmds: list[list[str]] = []
+
+        def fake_run(args, timeout_s=300):
+            seen_cmds.append(args)
+            if args[0] == "next":
+                return CommandResult(1, "", "already leased", 0.05)
+            return CommandResult(0, "PR opened", "", 0.05)
+
+        bridge._run = fake_run  # type: ignore[method-assign]
+        res = bridge.submit_ahead("L-meta-77", ROOT / "README.md")
+        self.assertEqual(res.rc, 0)
+        self.assertEqual(seen_cmds[0], ["next", "--proof-of", "L-meta-77"])
+        self.assertEqual(seen_cmds[1][:3], ["submit", "--unleased", "L-meta-77"])
+
+    def test_vigia_detects_chamba_and_stealth_toggle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            board_file = tdp / "board.json"
+            board_file.write_text(
+                json.dumps([
+                    {"id": "L-new-1", "title": "Unseen 11-bit circuit 101"},
+                    {"id": "L-new-2", "title": "Unseen 11-bit circuit 202"},
+                ]),
+                encoding="utf-8",
+            )
+            import os
+            old_runs = os.environ.get("ZAMA_RUNS_DIR")
+            try:
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                cfg = load_config(ROOT)
+                self.assertFalse(is_stealth(cfg))
+                self.assertTrue(set_stealth(cfg, True))
+                self.assertTrue(is_stealth(cfg))
+                self.assertFalse(set_stealth(cfg, False))
+                st = evaluate_once(cfg, board_source=str(board_file), min_open=2)
+                self.assertEqual(st.event, "CHAMBA")
+                self.assertEqual(st.unknown_waves, 1)
+            finally:
+                if old_runs is None:
+                    os.environ.pop("ZAMA_RUNS_DIR", None)
+                else:
+                    os.environ["ZAMA_RUNS_DIR"] = old_runs
 
 
 if __name__ == "__main__":

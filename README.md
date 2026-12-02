@@ -58,8 +58,11 @@ Reproducible formal verification, zero-token deterministic solvers, zero-day wav
    ./zama race --workers 6 --lean-slots 3 --submit-slots 1 --once
    ./zama autoprobe --once                         # probe uncovered waves with existing solvers
    ./zama distill --once                           # synthesize Lean-verified solvers for novel families
+   ./zama vigia --once                             # silent event-driven lookout (CHAMBA, PIPE_CAIDO, etc.)
+   ./zama stealth on|off|status                    # pause/resume solve & submit while lookouts stay on
+   ./zama fleet                                    # check configured multi-node SSH fleet health
    ./zama watch --guard-only --dry-run             # watchdog + Lean RSS/timeout guard
-   ./zama ui                                       # live curses TUI dashboard (150s active-row TTL)
+   ./zama ui                                       # live Shipping TUI (stage bars, telemetry, [s] stealth)
    ./zama run --once                               # single sequential tools/pnp.sh next cycle
    ```
 6. **Inspect or share your verifiable research ledger:**

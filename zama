@@ -15,12 +15,14 @@ if str(ROOT) not in sys.path:
 from zama_core.autoprobe import run_autoprobe
 from zama_core.config import load_config
 from zama_core.distill import run_distill_scan
+from zama_core.fleet import parse_fleet_spec, probe_node
 from zama_core.ledger import Ledger
 from zama_core.race import run_race
 from zama_core.registry import SolverRegistry
 from zama_core.runner import process_row, run_loop
 from zama_core.tui import render_snapshot_text, run_tui
 from zama_core.upstream import UpstreamBridge, prelint_lean
+from zama_core.vigia import is_stealth, run_vigia, set_stealth
 from zama_core.watch import Supervisor, guard_lean_processes
 
 
@@ -165,12 +167,52 @@ def cmd_race(args: argparse.Namespace) -> int:
         submit_slots=args.submit_slots,
         submit=args.submit,
         standalone_lean=args.standalone,
+        solve_ahead=not args.no_solve_ahead,
+        burst_claim=args.burst_claim,
         once=args.once,
         poll_s=args.poll,
         board_source=args.board,
         skip_claimed=not args.include_claimed,
         max_units=args.max_units,
     )
+
+
+def cmd_vigia(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    return run_vigia(
+        cfg,
+        board_source=args.board,
+        min_open=args.min_open,
+        once=args.once,
+        poll_s=args.poll,
+        as_json=args.json,
+    )
+
+
+def cmd_stealth(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    action = args.action
+    if action == "on":
+        set_stealth(cfg, True)
+        print("stealth: ON (runs/SLEEPING created; race paused)")
+    elif action == "off":
+        set_stealth(cfg, False)
+        print("stealth: OFF (race active)")
+    else:
+        print(f"stealth: {'ON' if is_stealth(cfg) else 'OFF'}")
+    return 0
+
+
+def cmd_fleet(_args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    nodes = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
+    failed = 0
+    for n in nodes:
+        ok, detail = probe_node(n)
+        if not ok:
+            failed += 1
+        print(f"[{'OK  ' if ok else 'FAIL'}] {n.name:14s} target={n.target:26s} port={n.port:<5d} weight={n.weight}  {detail}")
+    return 1 if failed else 0
 
 
 def cmd_autoprobe(args: argparse.Namespace) -> int:
@@ -301,18 +343,35 @@ def main() -> int:
     ip.add_argument("in_path", help="Input .jsonl file")
     ip.set_defaults(func=cmd_import)
 
-    rcp = sub.add_parser("race", help="Parallel board scanner + claimed-PR filter + multi-worker solver/Lean pool")
+    rcp = sub.add_parser("race", help="Parallel board scanner + solve-ahead + claimed-PR filter + fleet pool")
     rcp.add_argument("--workers", type=int, default=0, help="Concurrent solver workers (default: min(cpu, 8))")
     rcp.add_argument("--lean-slots", type=int, default=0, help="Concurrent Lean check slots (default: min(workers, 4))")
     rcp.add_argument("--submit-slots", type=int, default=1, help="Concurrent PR submit slots (default: 1 for local clone safety)")
     rcp.add_argument("--submit", action="store_true", help="Submit verified proofs via tools/pnp.sh submit")
     rcp.add_argument("--standalone", action="store_true", help="Check proofs with 'lake env lean' without desk lease")
+    rcp.add_argument("--no-solve-ahead", action="store_true", help="Use traditional lease-first check/submit instead of solve-ahead")
+    rcp.add_argument("--burst-claim", type=int, default=0, help="Pre-claim up to N freshly dropped units on wave arrival (requires --submit)")
     rcp.add_argument("--once", action="store_true", help="Scan board once and exit")
     rcp.add_argument("--poll", type=int, default=5, help="Board poll interval in seconds")
     rcp.add_argument("--board", help="Local JSON board file or custom board URL")
     rcp.add_argument("--include-claimed", action="store_true", help="Do not skip units with open rival PRs")
     rcp.add_argument("--max-units", type=int, default=0, help="Cap units processed per board pass (0 = unlimited)")
     rcp.set_defaults(func=cmd_race)
+
+    vgp = sub.add_parser("vigia", help="Silent event-driven lookout (exits 0 with EVENT <CODE> only when action is needed)")
+    vgp.add_argument("--board", help="Local JSON board file or custom board URL")
+    vgp.add_argument("--min-open", type=int, default=2, help="Minimum open units to trigger CHAMBA")
+    vgp.add_argument("--once", action="store_true", help="Evaluate once and exit")
+    vgp.add_argument("--poll", type=int, default=15, help="Poll interval in seconds in watch mode")
+    vgp.add_argument("--json", action="store_true", help="Emit structured JSON output")
+    vgp.set_defaults(func=cmd_vigia)
+
+    stp = sub.add_parser("stealth", help="Toggle stealth pause mode (on | off | status)")
+    stp.add_argument("action", nargs="?", default="status", choices=["on", "off", "status"])
+    stp.set_defaults(func=cmd_stealth)
+
+    flp = sub.add_parser("fleet", help="Inspect configured multi-node SSH fleet health and weights")
+    flp.set_defaults(func=cmd_fleet)
 
     ap = sub.add_parser("autoprobe", help="Zero-day wave hunter: probe existing solvers on uncovered waves & hot-register")
     ap.add_argument("--board", help="Local JSON board file or custom board URL")

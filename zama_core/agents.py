@@ -11,8 +11,6 @@ import subprocess
 import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
-
 from .config import Config
 
 

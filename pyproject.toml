@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zama"
-version = "0.3.0"
+version = "1.0.0"
 description = "Open-source, model-agnostic Lean 4 theorem-proving harness for pequalnp.com"
 readme = "README.md"
 license = { file = "LICENSE" }

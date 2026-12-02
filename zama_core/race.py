@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
+from .fleet import parse_fleet_spec, run_remote_solver, select_node
 from .ledger import Ledger, Receipt, sha256_file, sha256_text
 from .registry import SolverRegistry, row_statement_text, row_unit_id
 from .upstream import UpstreamBridge, prelint_lean
@@ -75,6 +76,8 @@ def fetch_board(board_source: str | None = None, timeout_s: int = 20) -> list[di
             val = data.get(key)
             if isinstance(val, list):
                 return [x for x in val if isinstance(x, dict)]
+        if any(k in data for k in ("id", "unit_id", "statement", "template")):
+            return [data]
     return []
 
 
@@ -117,40 +120,6 @@ def _already_solved_units(ledger: Ledger) -> set[str]:
     return {str(r["unit_id"]) for r in rows}
 
 
-def _run_remote_solver(
-    remote_host: str,
-    solver_name: str,
-    row_path: Path,
-    out_dir: Path,
-    timeout_s: int,
-):
-    """Best-effort offload of a solver invocation over SSH when ZAMA_REMOTE_WORKER is configured."""
-    from .registry import SolveResult
-
-    remote_tmp = f"/tmp/zama_{row_path.stem}"
-    t0 = time.monotonic()
-    try:
-        subprocess.run(["ssh", "-o", "ConnectTimeout=5", remote_host, f"mkdir -p {remote_tmp}"], check=True, capture_output=True, timeout=15)
-        subprocess.run(["scp", "-q", str(row_path), f"{remote_host}:{remote_tmp}/row.json"], check=True, capture_output=True, timeout=15)
-        proc = subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=5", remote_host,
-             f"cd ~/Zama/solvers/{solver_name} && python3 solve.py {remote_tmp}/row.json {remote_tmp}"],
-            capture_output=True, text=True, timeout=timeout_s,
-        )
-        elapsed = time.monotonic() - t0
-        if proc.returncode != 0:
-            return None
-        m = re.search(r"^OK\s+(\S+)", proc.stdout, re.MULTILINE)
-        if not m:
-            return None
-        rpath = m.group(1)
-        local_dst = out_dir / Path(rpath).name
-        subprocess.run(["scp", "-q", f"{remote_host}:{rpath}", str(local_dst)], check=True, capture_output=True, timeout=20)
-        return SolveResult(True, solver_name, local_dst, elapsed, proc.stdout, proc.stderr)
-    except Exception:
-        return None
-
-
 def run_race(
     cfg: Config,
     *,
@@ -159,6 +128,8 @@ def run_race(
     submit_slots: int = 1,
     submit: bool = False,
     standalone_lean: bool = False,
+    solve_ahead: bool = True,
+    burst_claim: int = 0,
     once: bool = True,
     poll_s: int = 5,
     board_source: str | None = None,
@@ -168,6 +139,7 @@ def run_race(
     n_workers = max(1, workers or min(os.cpu_count() or 4, 8))
     n_lean = max(1, lean_slots or min(n_workers, 4))
     n_submit = max(1, submit_slots)
+    fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
 
     registry = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
@@ -181,6 +153,7 @@ def run_race(
     submit_sem = threading.Semaphore(n_submit)
     ledger_lock = threading.Lock()
     ledger = Ledger(cfg.ledger_path)
+    seen_board_ids: set[str] = set()
 
     def handle_one(idx: int, row: dict[str, Any]) -> Receipt:
         wname = f"w{(idx % n_workers) + 1}"
@@ -203,16 +176,16 @@ def run_race(
         row_path = run_dir / f"{unit_id}.row.json"
         row_path.write_text(json.dumps(full_row, indent=2, sort_keys=True), encoding="utf-8")
 
+        target_node = select_node(fleet, unit_id)
         for spec in matches:
             with ledger_lock:
                 if ledger.has_failed(stmt_hash, spec.name):
                     continue
 
-            events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="solve", status="running")
+            events.emit(worker=f"{wname}@{target_node.name}", unit_id=unit_id, solver=spec.name, phase="gen", status="running")
             sres = None
-            # Optional remote SSH worker offload (odd units when ZAMA_REMOTE_WORKER is set)
-            if cfg.remote_worker and (idx % 2 == 1):
-                sres = _run_remote_solver(cfg.remote_worker, spec.name, row_path, run_dir, spec.timeout_s)
+            if not target_node.is_local:
+                sres = run_remote_solver(target_node, spec.name, row_path, run_dir, spec.timeout_s)
             if sres is None or not sres.ok:
                 sres = registry.run(spec, row_path, run_dir)
             if not sres.ok or sres.lean_path is None:
@@ -230,7 +203,7 @@ def run_race(
                 with ledger_lock:
                     ledger.record(rec)
                 events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="solve",
+                    worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
                     status="solver_fail", elapsed_s=sres.elapsed_s, detail=sres.reason,
                 )
                 continue
@@ -255,16 +228,18 @@ def run_race(
                 with ledger_lock:
                     ledger.record(rec)
                 events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="lint",
+                    worker=wname, unit_id=unit_id, solver=spec.name, phase="gen",
                     status="lint_fail", elapsed_s=sres.elapsed_s, detail=reason,
                 )
                 continue
 
-            events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="lean", status="checking")
+            events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="queue", status="waiting")
             with lean_sem:
+                events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="check", status="checking")
+                use_standalone = standalone_lean or solve_ahead
                 chk = (
                     bridge.check_standalone_lean(sres.lean_path)
-                    if standalone_lean
+                    if use_standalone
                     else bridge.check(unit_id, sres.lean_path)
                 )
 
@@ -286,7 +261,7 @@ def run_race(
                 with ledger_lock:
                     ledger.record(rec)
                 events.emit(
-                    worker=wname, unit_id=unit_id, solver=spec.name, phase="lean",
+                    worker=wname, unit_id=unit_id, solver=spec.name, phase="check",
                     status="lean_fail", elapsed_s=rec.elapsed_s, detail=err,
                 )
                 continue
@@ -294,9 +269,13 @@ def run_race(
             status = "verified"
             submit_detail = f"{lint.size_bytes} B"
             if submit and not standalone_lean:
-                events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="running")
+                events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="submitting")
                 with submit_sem:
-                    sub = bridge.submit(unit_id, sres.lean_path)
+                    sub = (
+                        bridge.submit_ahead(unit_id, sres.lean_path)
+                        if solve_ahead
+                        else bridge.submit(unit_id, sres.lean_path)
+                    )
                 if sub.rc == 0:
                     status = "submitted"
                 else:
@@ -322,7 +301,7 @@ def run_race(
             with ledger_lock:
                 ledger.record(rec)
             events.emit(
-                worker=wname, unit_id=unit_id, solver=spec.name, phase="done",
+                worker=wname, unit_id=unit_id, solver=spec.name, phase="pr",
                 status=status, elapsed_s=rec.elapsed_s, detail=submit_detail,
             )
             return rec
@@ -331,6 +310,13 @@ def run_race(
 
     try:
         while True:
+            if (cfg.runs_dir / "SLEEPING").exists():
+                print("[race] stealth mode ON (runs/SLEEPING) — pausing solve/submit")
+                if once:
+                    return 0
+                time.sleep(poll_s)
+                continue
+
             registry.reload()
             board = fetch_board(board_source)
             claimed = fetch_claimed_units() if (skip_claimed and not (board_source and Path(board_source).is_file())) else set()
@@ -338,17 +324,34 @@ def run_race(
                 done_ids = _already_solved_units(ledger)
 
             candidates = []
+            fresh_ids: list[str] = []
             for row in board:
                 uid = row_unit_id(row)
                 if uid in done_ids or uid in claimed:
                     continue
                 if registry.match(row):
                     candidates.append(row)
+                    if seen_board_ids and uid not in seen_board_ids:
+                        fresh_ids.append(uid)
+
+            seen_board_ids.update(row_unit_id(r) for r in board)
+
+            # Prioritize freshly dropped units and lowest value_max (easiest first)
+            fresh_set = set(fresh_ids)
+            candidates.sort(key=lambda r: (0 if row_unit_id(r) in fresh_set else 1, int(r.get("value_max") or r.get("vmax") or 999)))
+
+            if burst_claim > 0 and submit and fresh_ids and not standalone_lean:
+                for uid in fresh_ids[:burst_claim]:
+                    bridge.next_unit(unit_id=uid)
+                    events.emit(worker="bst", unit_id=uid, solver="burst", phase="queue", status="claimed", detail="0s wave burst-claim")
 
             if max_units > 0:
                 candidates = candidates[:max_units]
 
-            print(f"[race] board={len(board)} claimed_skip={len(claimed)} matched={len(candidates)} workers={n_workers} lean_slots={n_lean}")
+            print(
+                f"[race] board={len(board)} claimed_skip={len(claimed)} matched={len(candidates)} "
+                f"fresh={len(fresh_ids)} workers={n_workers} lean={n_lean} submit={n_submit} fleet={len(fleet)}"
+            )
             if candidates:
                 with ThreadPoolExecutor(max_workers=n_workers) as pool:
                     futs = [pool.submit(handle_one, i, row) for i, row in enumerate(candidates)]

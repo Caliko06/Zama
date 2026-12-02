@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
-from .distill import family_signature, find_unknown_families
+from .distill import find_unknown_families
 from .race import EventLog, fetch_board, fetch_unit_detail
 from .registry import SolverRegistry, SolverSpec, row_statement_text, row_unit_id
 from .upstream import UpstreamBridge, prelint_lean

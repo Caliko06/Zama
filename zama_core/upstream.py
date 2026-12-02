@@ -127,9 +127,16 @@ class UpstreamBridge:
                 time.monotonic() - t0,
             )
 
-    def next_unit(self, unit_id: str | None = None, hard: bool = False) -> tuple[dict[str, Any] | None, CommandResult]:
+    def next_unit(
+        self,
+        unit_id: str | None = None,
+        hard: bool = False,
+        proof_of: str | None = None,
+    ) -> tuple[dict[str, Any] | None, CommandResult]:
         args = ["next"]
-        if unit_id:
+        if proof_of:
+            args += ["--proof-of", proof_of]
+        elif unit_id:
             args += ["--unit", unit_id]
         elif hard:
             args += ["--hard"]
@@ -167,18 +174,36 @@ class UpstreamBridge:
         except subprocess.TimeoutExpired:
             return CommandResult(124, "", f"lean timeout after {timeout_s}s", time.monotonic() - t0)
 
-    def submit(self, unit_id: str, lean_file: Path, timeout_s: int = 120, retries: int = 1) -> CommandResult:
-        res = self._run(["submit", unit_id, str(lean_file.resolve())], timeout_s=timeout_s)
+    def submit(
+        self,
+        unit_id: str,
+        lean_file: Path,
+        timeout_s: int = 120,
+        retries: int = 1,
+        unleased: bool = False,
+    ) -> CommandResult:
+        cmd = ["submit"]
+        if unleased:
+            cmd.append("--unleased")
+        cmd += [unit_id, str(lean_file.resolve())]
+        res = self._run(cmd, timeout_s=timeout_s)
         for _ in range(max(0, retries)):
             if res.rc == 0:
                 return res
             err_blob = (res.stderr + "\n" + res.stdout).lower()
             if "remote unpack failed" in err_blob or "index-pack failed" in err_blob:
                 time.sleep(1.5)
-                res = self._run(["submit", unit_id, str(lean_file.resolve())], timeout_s=timeout_s)
+                res = self._run(cmd, timeout_s=timeout_s)
             else:
                 break
         return res
+
+    def submit_ahead(self, unit_id: str, lean_file: Path, timeout_s: int = 120) -> CommandResult:
+        """Solve-ahead submit: lease with `next --proof-of` only after Lean passes; fallback to `--unleased`."""
+        _row, lease_res = self.next_unit(proof_of=unit_id)
+        if lease_res.rc == 0:
+            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
+        return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
 
     def release(self, unit_id: str, reason: str = "no_solver") -> CommandResult:
         return self._run(["release", unit_id, reason], timeout_s=60)
