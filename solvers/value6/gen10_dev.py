@@ -44,7 +44,7 @@ class Slice:
         for u in range(256):
             if not tb(self.dm, u) or tb(self.goal, u): continue
             for i in range(6):
-                v = u | (1 << PHYS[i])
+                v = u ^ (1 << PHYS[i])
                 if v != u and tb(self.dm, v) and tb(self.goal, v): self.pairs.append((u, v))
         self.r1 = [p[0] for p in self.pairs]; self.r2 = [p[1] for p in self.pairs]
         self.mp = (1 << len(self.pairs)) - 1

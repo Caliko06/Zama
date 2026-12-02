@@ -415,5 +415,18 @@ class TestZeroDuplicateGuardAndValue6(unittest.TestCase):
         self.assertIn("value6", matched)
 
 
+
+
+class TestValue6Solver(unittest.TestCase):
+    def test_value6_matches_sample_125881(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        row = json.loads((ROOT / "tests" / "fixtures" / "sample_value6.json").read_text(encoding="utf-8"))
+        matched = [s.name for s in reg.match(row)]
+        self.assertIn("value6", matched)
+        spec = next(s for s in reg.solvers if s.name == "value6")
+        self.assertTrue((spec.directory / "cgp6.c").is_file())
+        self.assertTrue((spec.directory / "gen10_dev.py").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
