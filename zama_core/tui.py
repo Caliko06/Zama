@@ -8,13 +8,17 @@ Displays:
 """
 from __future__ import annotations
 
-import curses
 import datetime
 import json
 import os
 import re
+import select
+import shutil
 import subprocess
+import sys
+import termios
 import time
+import tty
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +26,22 @@ from .config import Config
 from .ledger import Ledger
 from .registry import SolverRegistry
 from .vigia import is_stealth, set_stealth
+from .watch import is_supervisor_running, stop_supervisor
+
+# Shipping 256-color palette: black screen, grey structure, white data, red accent, green only for live/shipped
+RST = "\x1b[0m"
+BLD = "\x1b[1m"
+W = "\x1b[38;5;253m"
+G = "\x1b[38;5;245m"
+D = "\x1b[38;5;239m"
+R = "\x1b[38;5;160m"
+RB = "\x1b[38;5;196m"
+OK = "\x1b[38;5;42m"
+AM = "\x1b[38;5;214m"
+PC = "\x1b[38;5;81m"
+SPIN = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+STAGES = ("gen", "queue", "check", "submit", "pr")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 ACTIVE_TTL_SECS = 150.0  # Auto-expire stale in-flight rows after 2m30s
 DONE_TTL_SECS = 600.0    # Keep completed rows visible for 10m
@@ -339,103 +359,335 @@ def render_snapshot_text(cfg: Config) -> str:
     return "\n".join(lines)
 
 
-def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
-    """Interactive Shipping curses dashboard (`q` quit, `s` stealth, `r` refresh, `e` export, `v` verbose)."""
+def _vis_len(s: str) -> int:
+    return len(_ANSI_RE.sub("", s))
 
-    def _draw(stdscr: Any) -> None:
-        try:
-            curses.curs_set(0)
-        except curses.error:
-            pass
-        stdscr.nodelay(True)
-        stdscr.timeout(int(refresh_s * 1000))
-        if curses.has_colors():
-            curses.start_color()
-            curses.use_default_colors()
-            curses.init_pair(1, curses.COLOR_GREEN, -1)
-            curses.init_pair(2, curses.COLOR_CYAN, -1)
-            curses.init_pair(3, curses.COLOR_YELLOW, -1)
-            curses.init_pair(4, curses.COLOR_RED, -1)
-            curses.init_pair(5, curses.COLOR_WHITE, curses.COLOR_BLUE)
 
-        flash_msg = ""
-        show_noise = True
-        while True:
-            stdscr.erase()
-            h, w = stdscr.getmaxyx()
-            snap = collect_snapshot(cfg)
-            by_st = snap["summary"]["by_status"]
-            sys_info = snap["sys"]
-            stealth_tag = "STEALTH" if snap["stealth"] else "LIVE"
+def _pad(s: str, width: int) -> str:
+    vl = _vis_len(s)
+    if vl >= width:
+        return s
+    return s + " " * (width - vl)
 
-            header = (
-                f" ZAMA SHIPPING [{snap['time']}] [{stealth_tag}] | solvers={snap['solvers']}+{snap['auto_routes']} | "
-                f"active={len(snap['active'])} | v/h={snap['verified_hr']} s/h={snap['submitted_hr']} | "
-                f"[q]uit [s]tealth [e]xport [v]erbose "
-            )
-            stdscr.addnstr(0, 0, header.ljust(w), w - 1, curses.color_pair(5) | curses.A_BOLD)
 
-            stats = (
-                f" VERIFIED {by_st.get('verified', 0)}  SUBMITTED {by_st.get('submitted', 0)}  "
-                f"LEAN_FAIL {by_st.get('lean_fail', 0)}  LINT_FAIL {by_st.get('lint_fail', 0)}  "
-                f"LOAD {sys_info['load1']}/{sys_info['cpus']}cpu  LEAN {sys_info['lean_procs']}"
-            )
-            stdscr.addnstr(2, 0, stats, w - 1, curses.A_BOLD)
-            stdscr.addnstr(3, 0, "-" * max(1, w - 1), w - 1)
+def _fit(s: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    out: list[str] = []
+    vis = 0
+    i = 0
+    n = len(s)
+    while i < n and vis < width:
+        if s[i] == "\x1b":
+            m = _ANSI_RE.match(s, i)
+            if m:
+                out.append(m.group(0))
+                i = m.end()
+                continue
+        out.append(s[i])
+        vis += 1
+        i += 1
+    if "\x1b[" in "".join(out):
+        out.append(RST)
+    return "".join(out)
 
-            row_y = 4
-            col_hdr = f" {'UNIT':16s} {'SOLVER':10s} {'gen  que  chk  sub  pr':18s} {'STATUS':12s} {'ELAPSED':>7s}  DETAIL"
-            stdscr.addnstr(row_y, 0, col_hdr, w - 1, curses.color_pair(2) | curses.A_BOLD)
-            row_y += 1
 
-            rows = snap["pipeline_rows"]
-            if not show_noise:
-                rows = [r for r in rows if r.get("status") not in ("solver_fail", "lint_fail")]
-            if rows:
-                for r in rows:
-                    if row_y >= h - 3:
-                        break
-                    st = str(r.get("status", ""))
-                    bar = render_stage_bar(str(r.get("phase", "")), st)
-                    col = curses.color_pair(2)
-                    if st in ("verified", "submitted"):
-                        col = curses.color_pair(1) | curses.A_BOLD
-                    elif st in ("lint_fail", "solver_fail"):
-                        col = curses.color_pair(3)
-                    elif st in ("lean_fail", "submit_fail", "hypothesis_failed"):
-                        col = curses.color_pair(4)
-                    line = (
-                        f" {str(r.get('unit_id','')):16s} {str(r.get('solver','')):10s} {bar:18s} "
-                        f"{st:12s} {r.get('_elapsed', 0.0):6.1f}s  {str(r.get('worker',''))} {str(r.get('detail',''))}"
-                    )
-                    stdscr.addnstr(row_y, 0, line, w - 1, col)
-                    row_y += 1
+def _rule(host: str, cmd: str, width: int) -> str:
+    head = f"{D}── {G}{host}{D} $ {W}{cmd} {D}"
+    rem = max(2, width - _vis_len(head))
+    return f"{head}{'─' * rem}{RST}"
+
+
+def _dur(secs: float) -> str:
+    s = max(0, int(secs))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s"
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def _ansi_track(phase: str, status: str, elapsed: float, is_active: bool, frame: int) -> str:
+    sw = 7
+    idx = PHASE_INDEX.get(phase, 0)
+    if status in ("verified", "submitted"):
+        idx = 4
+    done_ok = status in ("verified", "submitted")
+    done_fail = status in ("lean_fail", "lint_fail", "solver_fail", "submit_fail", "hypothesis_failed", "pr_exists")
+    segs: list[str] = []
+    for i in range(5):
+        if done_ok:
+            segs.append(f"{OK}{'━' * sw}")
+        elif done_fail:
+            if i < idx:
+                segs.append(f"{G}{'━' * sw}")
+            elif i == idx:
+                segs.append(f"{G}━━{RB}✗{D}{'┄' * (sw - 3)}")
             else:
-                stdscr.addnstr(row_y, 1, "No active units yet. Start `./zama ship` or `./zama race`.", w - 2)
+                segs.append(f"{D}{'┄' * sw}")
+        elif i < idx:
+            segs.append(f"{G}{'━' * sw}")
+        elif i == idx:
+            frac = min(0.92, max(0.15, elapsed / 30.0)) if is_active else 0.5
+            n = int(round((sw - 1) * frac))
+            head = (f"{RB}●" if frame % 6 < 3 else f"{R}●") if is_active else f"{G}○"
+            segs.append(f"{W}{'━' * n}{head}{D}{'┄' * (sw - 1 - n)}")
+        else:
+            segs.append(f"{D}{'┄' * sw}")
+    return "".join(segs) + RST
 
-            if flash_msg and h > 2:
-                stdscr.addnstr(h - 1, 0, f" {flash_msg}", w - 1, curses.color_pair(1))
 
-            stdscr.refresh()
-            ch = stdscr.getch()
-            if ch in (ord("q"), ord("Q")):
-                break
-            elif ch in (ord("s"), ord("S")):
-                now_on = set_stealth(cfg, not is_stealth(cfg))
-                flash_msg = f"Stealth mode {'ON (paused)' if now_on else 'OFF (active)'}"
-            elif ch in (ord("v"), ord("V")):
-                show_noise = not show_noise
-                flash_msg = f"Noise filter: {'showing all' if show_noise else 'hiding solver/lint fails'}"
-            elif ch in (ord("e"), ord("E")):
-                out = cfg.root / f"receipts_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
-                led = Ledger(cfg.ledger_path)
-                try:
-                    n = led.export_jsonl(out)
-                finally:
-                    led.close()
-                flash_msg = f"Exported {n} receipts -> {out.name}"
-            elif ch in (ord("r"), ord("R")):
-                flash_msg = "Refreshed"
+def _render_ansi_frame(
+    cfg: Config,
+    snap: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    frame: int,
+    show_noise: bool,
+    flash_msg: str,
+) -> list[str]:
+    by_st = snap["summary"]["by_status"]
+    sys_info = snap["sys"]
+    sup_up = is_supervisor_running(cfg)
+    stealth = bool(snap["stealth"])
+    state_s = f"{AM}{BLD}◐ ASLEEP{RST}" if stealth else f"{OK}{BLD}● AWAKE{RST}"
+    sup_s = f"{OK}●{RST} {G}supervisor{RST}" if sup_up else f"{RB}○ supervisor stopped{RST}"
+    daemons = [
+        f"{OK if v.get('pid') else R}{k}{RST}"
+        for k, v in snap.get("pids", {}).items()
+    ]
+    daemons_s = f"{D}·{RST}".join(daemons)
 
-    curses.wrapper(_draw)
+    # Header (exact Shipping 2-line style)
+    left1 = (
+        f" {RB}▍{RST}{W}{BLD}zama{RST}  {G}autonomous race{RST}   {state_s}   "
+        f"{G}solvers{RST} {W}{snap['solvers']}{D}+{PC}{snap['auto_routes']}{RST}   {sup_s}"
+        + (f"  {daemons_s}" if daemons_s else "")
+    )
+    right1 = f"{W}{BLD}{snap['time']}{RST} "
+    out: list[str] = [f"{_pad(left1, max(1, width - _vis_len(right1)))}{right1}"]
+
+    rows = snap["pipeline_rows"]
+    if not show_noise:
+        rows = [r for r in rows if r.get("status") not in ("solver_fail", "lint_fail")]
+    n_gen = sum(1 for r in snap["active"] if r.get("phase") in ("gen", "solve"))
+    n_que = sum(1 for r in snap["active"] if r.get("phase") == "queue")
+    n_chk = sum(1 for r in snap["active"] if r.get("phase") in ("check", "lean"))
+    n_sub = sum(1 for r in snap["active"] if r.get("phase") == "submit")
+    fleet_s = " ".join(
+        f"{OK if n.get('healthy') else AM}{n['name']}{RST}" for n in snap.get("nodes", [])
+    ) or f"{W}local{RST}"
+    zd = int(snap.get("zerodays", 0))
+    zd_s = f"{PC}{BLD}{zd}{RST}" if zd else f"{G}0{RST}"
+    line2 = (
+        f" {R}>{RST} {W}{BLD}{n_chk}{RST} {G}compiling{RST}  "
+        f"{W}{BLD}{n_gen}{RST} {G}generating{RST}  "
+        f"{W}{BLD}{n_que}{RST} {G}queued{RST}  "
+        f"{W}{BLD}{n_sub}{RST} {G}submitting{RST}   "
+        f"{G}verified{RST} {OK}{BLD}{snap['verified_hr']}{RST}{G}/h{RST} {D}·{RST} "
+        f"{G}PRs{RST} {OK}{BLD}{snap['submitted_hr']}{RST}{G}/h{RST}   "
+        f"{G}zerodays{RST} {zd_s}   {G}fleet{RST} {fleet_s}"
+    )
+    out.append(line2)
+    out.append("")
+
+    # Responsive 2-column (wide >= 145) or stacked layout
+    two = width >= 145
+    sw = max(46, min(64, width - 98)) if two else width
+    mw = (width - sw - 2) if two else width
+    body_h = max(6, height - len(out) - 1)
+
+    # Side panels: host telemetry + scoreboard
+    side: list[str] = []
+    side.append(_rule("zama@local", "top", sw))
+    load_ratio = min(1.0, float(sys_info["load1"]) / max(1, int(sys_info["cpus"])))
+    bar_w = max(10, min(24, sw - 34))
+    filled = int(round(load_ratio * bar_w))
+    lcol = RB if load_ratio > 0.85 else (AM if load_ratio > 0.6 else OK)
+    load_bar = f"{lcol}{'█' * filled}{D}{'░' * (bar_w - filled)}{RST}"
+    side.append(f" {G}load{RST}  {load_bar} {W}{BLD}{sys_info['load1']:.2f}{RST}{G}/{sys_info['cpus']}cpu{RST}  {G}lean{RST} {W}{sys_info['lean_procs']}{RST}")
+    side.append(f" {G}fleet{RST} {fleet_s}   {G}lock{RST} {OK + 'held' if sup_up else D + 'idle'}{RST}")
+    side.append("")
+
+    side.append(_rule("zama@local", "./scoreboard --all", sw))
+    side.append(
+        f" {G}shipped{RST} {OK}{BLD}{by_st.get('submitted', 0)}{RST} {G}PRs{RST}  "
+        f"{D}·{RST}  {G}verified{RST} {W}{BLD}{by_st.get('verified', 0)}{RST}  "
+        f"{D}·{RST}  {G}total{RST} {W}{snap['summary']['total']}{RST}"
+    )
+    side.append(
+        f" {G}fails{RST}   {R}{by_st.get('lean_fail', 0)}{RST} {G}lean{RST} {D}·{RST} "
+        f"{AM}{by_st.get('lint_fail', 0)}{RST} {G}lint{RST} {D}·{RST} "
+        f"{D}{by_st.get('solver_fail', 0)} solver{RST}   "
+        f"{G}zerodays{RST} {zd_s}"
+    )
+    if not two:
+        side.append("")
+
+    # Main panels: pipeline bars + live event log
+    main_h = body_h if two else max(6, body_h - len(side))
+    mainb: list[str] = []
+    stage_hdr = "".join(f"{s:<7}" for s in STAGES)
+    mainb.append(_rule("zama@local", "watch -n1 pipeline", mw))
+    mainb.append(f"   {D}{'unit':<15} {'solver':<10} {stage_hdr}  {'doing':<11} {'elapsed':>7}  detail{RST}")
+
+    room = max(4, main_h - 4)
+    log_min = min(5, max(2, room // 3))
+    pipe_room = max(2, room - log_min)
+    shown = min(len(rows), max(1, pipe_room - 1))
+    for r in rows[:shown]:
+        st = str(r.get("status", ""))
+        ph = str(r.get("phase", ""))
+        is_act = bool(r.get("_is_active"))
+        el = float(r.get("_elapsed", 0.0))
+        if is_act:
+            lead = f"{RB}{SPIN[frame % len(SPIN)]}{RST}"
+            uc = W
+        elif st in ("verified", "submitted"):
+            lead = f"{OK}✓{RST}"
+            uc = G
+        elif st in ("lean_fail", "lint_fail", "solver_fail", "submit_fail", "hypothesis_failed"):
+            lead = f"{R}✗{RST}"
+            uc = G
+        else:
+            lead = f"{G}·{RST}"
+            uc = G
+        track = _ansi_track(ph, st, el, is_act, frame)
+        st_col = OK if st in ("verified", "submitted") else (R if "fail" in st else (W if is_act else G))
+        detail = f"{str(r.get('worker', ''))} {str(r.get('detail', ''))}".strip()
+        mainb.append(
+            f" {lead} {uc}{str(r.get('unit_id', '')):<15}{RST} {G}{str(r.get('solver', '')):<10}{RST} "
+            f"{track}  {st_col}{st:<11}{RST} {W}{_dur(el):>7}{RST}  {G}{detail}{RST}"
+        )
+    if not rows:
+        mainb.append(f"   {G}nothing in flight — waiting for matching board units{RST}")
+    elif len(rows) > shown:
+        mainb.append(f"   {D}+{len(rows) - shown} more units{RST}")
+    mainb.append("")
+
+    # Event log tail
+    mainb.append(_rule("zama@local", "tail -f events" + (" --all" if show_noise else ""), mw))
+    log_room = max(0, main_h - len(mainb))
+    evs = [
+        e for e in reversed(snap.get("events", []))
+        if show_noise or e.get("status") not in ("solver_fail", "lint_fail")
+    ]
+    for e in evs[-log_room:]:
+        st = str(e.get("status", ""))
+        col = OK if st in ("verified", "submitted", "registered") else (R if "fail" in st or st == "killed" else (AM if st == "restarting" else G))
+        gl = "✓" if st in ("verified", "submitted") else ("✗" if "fail" in st else "›")
+        mainb.append(
+            f" {D}{str(e.get('ts', '')):<8}{RST} {D}{str(e.get('worker', '')):<6}{RST} "
+            f"{col}{gl}{RST} {W}{str(e.get('unit_id', '')):<15}{RST} {col}{st:<12}{RST} {G}{str(e.get('detail', ''))}{RST}"
+        )
+
+    if two:
+        for i in range(body_h):
+            left_l = mainb[i] if i < len(mainb) else ""
+            right_l = side[i] if i < len(side) else ""
+            out.append(f"{_pad(left_l, mw)}  {right_l}")
+    else:
+        out.extend(mainb[:main_h])
+        out.extend(side)
+
+    while len(out) < height - 1:
+        out.append("")
+    out = out[: max(1, height - 1)]
+
+    if flash_msg:
+        footer = f" {OK}{flash_msg}{RST}"
+    else:
+        footer = (
+            f"{D} q quit (keeps daemon) · s sleep/wake · v {'hide' if show_noise else 'show'} noise "
+            f"· e export JSONL · k stop daemon{RST}"
+        )
+    out.append(footer)
+    return [_fit(line, width) + "\x1b[K" for line in out]
+
+
+def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
+    """Shipping-grade raw ANSI 256-color diff TUI (zero curses flicker, exact Shipping visual language)."""
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    out = sys.stdout
+    prev_lines: list[str] = []
+    prev_size = (0, 0)
+    frame = 0
+    show_noise = True
+    flash_msg = ""
+    flash_until = 0.0
+    last_snap_t = 0.0
+    snap = collect_snapshot(cfg)
+
+    try:
+        tty.setcbreak(fd)
+        out.write("\x1b[?1049h\x1b[?25l\x1b[2J")
+        out.flush()
+        while True:
+            now = time.monotonic()
+            if now - last_snap_t >= max(0.25, refresh_s):
+                snap = collect_snapshot(cfg)
+                last_snap_t = now
+            if flash_msg and now > flash_until:
+                flash_msg = ""
+
+            ts = shutil.get_terminal_size((140, 40))
+            w, h = ts.columns, ts.lines
+            if (w, h) != prev_size:
+                out.write("\x1b[2J")
+                prev_lines = []
+                prev_size = (w, h)
+
+            lines = _render_ansi_frame(
+                cfg, snap, width=w, height=h, frame=frame, show_noise=show_noise, flash_msg=flash_msg
+            )
+            buf: list[str] = []
+            for idx, line in enumerate(lines):
+                if idx >= len(prev_lines) or prev_lines[idx] != line:
+                    buf.append(f"\x1b[{idx + 1};1H{line}")
+            if buf:
+                out.write("".join(buf))
+                out.flush()
+            prev_lines = lines
+            frame += 1
+
+            # 100ms tick when active units are spinning, 250ms when idle (matches Shipping)
+            tick = 0.10 if snap["active"] else 0.25
+            rlist, _, _ = select.select([fd], [], [], tick)
+            if rlist:
+                ch = os.read(fd, 1).decode("utf-8", errors="ignore")
+                if ch in ("q", "Q", "\x03"):
+                    break
+                elif ch in ("s", "S"):
+                    now_on = set_stealth(cfg, not is_stealth(cfg))
+                    flash_msg = f"Stealth {'ON (paused)' if now_on else 'OFF (active)'}"
+                    flash_until = time.monotonic() + 3.0
+                    last_snap_t = 0.0
+                elif ch in ("v", "V"):
+                    show_noise = not show_noise
+                    flash_msg = f"Noise filter: {'showing all' if show_noise else 'hiding solver/lint fails'}"
+                    flash_until = time.monotonic() + 3.0
+                elif ch in ("e", "E"):
+                    out_p = cfg.root / f"receipts_{time.strftime('%Y%m%d_%H%M%S')}.jsonl"
+                    led = Ledger(cfg.ledger_path)
+                    try:
+                        n = led.export_jsonl(out_p)
+                    finally:
+                        led.close()
+                    flash_msg = f"Exported {n} receipts -> {out_p.name}"
+                    flash_until = time.monotonic() + 4.0
+                elif ch in ("k", "K"):
+                    _ok, msg = stop_supervisor(cfg)
+                    flash_msg = msg
+                    flash_until = time.monotonic() + 4.0
+                    last_snap_t = 0.0
+                elif ch in ("r", "R"):
+                    last_snap_t = 0.0
+                    flash_msg = "Refreshed"
+                    flash_until = time.monotonic() + 2.0
+    finally:
+        out.write("\x1b[?25h\x1b[?1049l")
+        out.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
     return 0
