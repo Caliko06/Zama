@@ -19,6 +19,7 @@ from .distill import find_unknown_families
 from .ledger import Ledger
 from .race import EventLog, fetch_board, fetch_unit_detail
 from .registry import SolverRegistry, SolverSpec, row_statement_text, row_unit_id
+from .status import notify_new_wave
 from .upstream import UpstreamBridge, prelint_lean
 
 
@@ -294,17 +295,26 @@ def run_autoprobe(
                 sample = rows[0] if rows else {}
                 if ok:
                     m_sol = re.search(r"solver=(\S+)", msg)
+                    sol_name = m_sol.group(1) if m_sol else ""
                     ledger.upsert_wave(
                         wh,
                         state="COVERED",
                         signature=sig,
                         match_regex=title_to_regex(str(sample.get("title") or sig)),
-                        solver=m_sol.group(1) if m_sol else "",
+                        solver=sol_name,
                         open_count=len(rows),
                         sample_id=row_unit_id(sample),
                         title=str(sample.get("title") or ""),
                         reason=msg,
                         solver_mtime=cur_mt,
+                    )
+                    notify_new_wave(
+                        cfg,
+                        whash=wh,
+                        kind="COVERED",
+                        count=len(rows),
+                        sample_title=str(sample.get("title") or sig),
+                        solver=sol_name,
                     )
                 else:
                     record_zeroday_wave(cfg, wh, rows, msg)
@@ -317,6 +327,13 @@ def run_autoprobe(
                         title=str(sample.get("title") or ""),
                         reason=msg,
                         solver_mtime=cur_mt,
+                    )
+                    notify_new_wave(
+                        cfg,
+                        whash=wh,
+                        kind="ZERODAY",
+                        count=len(rows),
+                        sample_title=str(sample.get("title") or sig),
                     )
                 print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
             if once:

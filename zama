@@ -17,6 +17,7 @@ from zama_core.config import load_config
 from zama_core.distill import run_distill_scan
 from zama_core.fleet import parse_fleet_spec, probe_node
 from zama_core.ledger import Ledger
+from zama_core.onboard import run_onboard
 from zama_core.race import run_race
 from zama_core.registry import SolverRegistry
 from zama_core.runner import process_row, run_loop
@@ -300,8 +301,26 @@ def cmd_watch(args: argparse.Namespace) -> int:
     return sup.run_forever(interval_s=args.interval)
 
 
+def cmd_onboard(args: argparse.Namespace) -> int:
+    return run_onboard(
+        ROOT,
+        non_interactive=args.non_interactive,
+        pnp_repo_arg=args.pnp_repo,
+        handle_arg=args.handle,
+        fleet_arg=args.fleet,
+        ai_arg=args.ai,
+        skip_build=args.skip_build,
+        clone_if_missing=args.clone,
+    )
+
+
 def cmd_ship(args: argparse.Namespace) -> int:
-    """One-command Shipping experience: single-instance flock supervisor + live TUI."""
+    """One-command Shipping experience: auto-onboard if unconfigured, else single-instance supervisor + live TUI."""
+    if not (ROOT / ".env").is_file() and sys.stdin.isatty() and sys.stdout.isatty():
+        print("First-time setup detected (.env missing) — launching Zama Onboarding Wizard...\n")
+        rc = run_onboard(ROOT)
+        if rc != 0:
+            return rc
     cfg = load_config(ROOT)
     if _preflight_shipping(cfg, submit=args.submit) != 0:
         return 1
@@ -362,6 +381,15 @@ def main() -> int:
     sub = p.add_subparsers(dest="cmd", required=False)
 
     sub.add_parser("init", help="Create .env from .env.example").set_defaults(func=cmd_init)
+    ob = sub.add_parser("onboard", help="Interactive zero-to-PR onboarding wizard for new users")
+    ob.add_argument("--non-interactive", action="store_true", help="Run without prompts using detected/flag defaults")
+    ob.add_argument("--pnp-repo", default="", help="Path to upstream pequalnp repo")
+    ob.add_argument("--handle", default="", help="GitHub handle (PNP_HANDLE)")
+    ob.add_argument("--fleet", default="", help="Optional SSH fleet spec (e.g. air=user@host:4)")
+    ob.add_argument("--ai", default="", help="Optional AI providers (e.g. claude,codex)")
+    ob.add_argument("--skip-build", action="store_true", help="Skip compiling C/C++ solvers")
+    ob.add_argument("--clone", action="store_true", help="Automatically clone upstream pequalnp repo if missing")
+    ob.set_defaults(func=cmd_onboard)
     sub.add_parser("doctor", help="Check local environment, upstream repo, and solvers").set_defaults(func=cmd_doctor)
 
     sp = sub.add_parser("solvers", help="List or build registered deterministic solvers")

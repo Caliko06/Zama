@@ -26,8 +26,17 @@ class LintResult:
     size_bytes: int
 
 
-def prelint_lean(path: Path) -> LintResult:
-    """Fast local check enforcing pequalnp CONTRIBUTING.md & tools/pnp.sh rules."""
+def _norm_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
+def prelint_lean(
+    path: Path,
+    *,
+    template: str | None = None,
+    value_k: int | str | None = None,
+) -> LintResult:
+    """Fast local check enforcing pequalnp CONTRIBUTING.md, tools/pnp.sh & Shipping acceptance rules."""
     errors: list[str] = []
     if not path.is_file():
         return LintResult(False, [f"missing file: {path}"], 0)
@@ -65,12 +74,24 @@ def prelint_lean(path: Path) -> LintResult:
         if re.search(r"\bnative_decide\b", line):
             errors.append(f"L{lineno}: 'native_decide' is forbidden")
 
+        if re.match(r"^\s*axiom\b", line):
+            errors.append(f"L{lineno}: 'axiom' is forbidden")
+
         if re.match(r"^\s*set_option\b", line):
             m = re.match(r"^\s*set_option\s+([A-Za-z0-9_.]+)\s+\S+\s+in\s*$", line)
             if not m:
                 errors.append(f"L{lineno}: set_option must use 'set_option <opt> <val> in'")
             elif m.group(1) not in ALLOWED_LIMIT_OPTIONS:
                 errors.append(f"L{lineno}: disallowed option '{m.group(1)}' (only 4 limit options allowed)")
+
+    # Shipping acceptance gate: verify theorem statement matches upstream row template
+    if template:
+        expected = template.replace("@@VALUE@@", str(value_k)) if value_k is not None else template
+        # Strip trailing `:= by sorry` / `:= by` from template so we match the theorem signature
+        sig = re.split(r":=\s*by\b", expected, maxsplit=1)[0].strip()
+        if sig and "@@VALUE@@" not in sig:
+            if _norm_ws(sig) not in _norm_ws(text):
+                errors.append("theorem statement does not match upstream row template")
 
     return LintResult(len(errors) == 0, errors, size)
 
@@ -203,8 +224,24 @@ class UpstreamBridge:
         held_dir = self.pnp_repo / ".pnp" / "held"
         return (held_dir / f"{unit_id}.json").is_file() or (held_dir / f"{unit_id}.sent.json").is_file()
 
-    def submit_ahead(self, unit_id: str, lean_file: Path, timeout_s: int = 120) -> CommandResult:
-        """Solve-ahead submit: reuse async lease if already held, else `next --proof-of`, fallback `--unleased`."""
+    def set_value(self, unit_id: str, value_k: int | str, timeout_s: int = 30) -> CommandResult:
+        """Register the exact computed VALUE for a value-kind unit via tools/pnp.sh value."""
+        return self._run(["value", unit_id, str(value_k)], timeout_s=timeout_s)
+
+    def submit_ahead(
+        self,
+        unit_id: str,
+        lean_file: Path,
+        timeout_s: int = 120,
+        *,
+        value_k: int | str | None = None,
+        reserved: bool = False,
+    ) -> CommandResult:
+        """Solve-ahead submit: register value if needed, reuse lease or next --proof-of, fallback --unleased."""
+        if value_k is not None:
+            self.set_value(unit_id, value_k)
+        if reserved:
+            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
         if self.has_local_lease(unit_id):
             res = self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
             if res.rc == 0:
@@ -212,6 +249,8 @@ class UpstreamBridge:
             return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
         _row, lease_res = self.next_unit(proof_of=unit_id)
         if lease_res.rc == 0:
+            if value_k is not None:
+                self.set_value(unit_id, value_k)
             return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
         return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
 

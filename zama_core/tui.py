@@ -25,8 +25,15 @@ from typing import Any
 from .config import Config
 from .ledger import Ledger
 from .registry import SolverRegistry
+from .status import (
+    compute_verbatim_status,
+    is_wave_notify_enabled,
+    read_last_wave_alert,
+    read_runtime_status,
+    set_wave_notify_enabled,
+)
 from .vigia import is_stealth, set_stealth
-from .watch import is_supervisor_running, stop_supervisor
+from .watch import ensure_supervisor_running, is_supervisor_running, stop_supervisor
 
 # Shipping 256-color palette: black screen, grey structure, white data, red accent, green only for live/shipped
 RST = "\x1b[0m"
@@ -156,6 +163,37 @@ def extract_pipeline_rows(
     return rows
 
 
+def _memory_telemetry() -> tuple[float, float]:
+    """Return (used_gb, total_gb) best-effort across macOS and Linux."""
+    try:
+        if sys.platform == "darwin":
+            tot_b = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=1).strip())
+            vm = subprocess.check_output(["vm_stat"], text=True, timeout=1)
+            page_sz = 16384
+            m_pg = re.search(r"page size of (\d+) bytes", vm)
+            if m_pg:
+                page_sz = int(m_pg.group(1))
+            def _pages(label: str) -> int:
+                m = re.search(rf"{re.escape(label)}:\s+(\d+)\.", vm)
+                return int(m.group(1)) if m else 0
+            used_pages = _pages("Pages active") + _pages("Pages wired down") + _pages("Pages occupied by compressor")
+            return round((used_pages * page_sz) / (1024 ** 3), 1), round(tot_b / (1024 ** 3), 1)
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            kv: dict[str, int] = {}
+            for line in meminfo.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    kv[parts[0].rstrip(":")] = int(parts[1])
+            tot_kb = kv.get("MemTotal", 0)
+            avail_kb = kv.get("MemAvailable", kv.get("MemFree", 0))
+            if tot_kb > 0:
+                return round((tot_kb - avail_kb) / (1024 ** 2), 1), round(tot_kb / (1024 ** 2), 1)
+    except Exception:
+        pass
+    return 0.0, 0.0
+
+
 def _system_telemetry() -> dict[str, Any]:
     load1 = 0.0
     try:
@@ -168,7 +206,14 @@ def _system_telemetry() -> dict[str, Any]:
         lean_procs = sum(1 for ln in out.splitlines() if os.path.basename(ln.strip()) == "lean")
     except Exception:
         pass
-    return {"load1": round(load1, 2), "cpus": os.cpu_count() or 1, "lean_procs": lean_procs}
+    mem_used, mem_total = _memory_telemetry()
+    return {
+        "load1": round(load1, 2),
+        "cpus": os.cpu_count() or 1,
+        "lean_procs": lean_procs,
+        "mem_used_gb": mem_used,
+        "mem_total_gb": mem_total,
+    }
 
 
 def compute_gap_race(
@@ -293,11 +338,31 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         pipeline_rows = extract_pipeline_rows(raw_events)
     events = list(reversed(raw_events))[:18]
     pids = _read_pids(cfg.runs_dir / "pids.json")
+    sup_up = is_supervisor_running(cfg)
+    stealth = is_stealth(cfg)
+    runtime = read_runtime_status(cfg)
+    n_solv = sum(1 for r in active_units if r.get("phase") in ("gen", "solve"))
+    n_lean = sum(1 for r in active_units if r.get("phase") in ("check", "lean"))
+    n_subm = sum(1 for r in active_units if r.get("phase") == "submit")
+    v_state, v_reason = compute_verbatim_status(
+        supervisor_up=sup_up,
+        sleeping=stealth,
+        runtime=runtime,
+        active_solving=n_solv,
+        active_lean=n_lean,
+        active_submit=n_subm,
+    )
     return {
         "time": time.strftime("%H:%M:%S"),
         "solvers": len(reg.solvers),
         "auto_routes": len(reg.auto_routes),
-        "stealth": is_stealth(cfg),
+        "supervisor_up": sup_up,
+        "stealth": stealth,
+        "wave_notify": is_wave_notify_enabled(cfg),
+        "last_wave_alert": read_last_wave_alert(cfg),
+        "runtime": runtime,
+        "verbatim_state": v_state,
+        "verbatim_reason": v_reason,
         "sys": _system_telemetry(),
         "verified_hr": v_hr,
         "submitted_hr": s_hr,
@@ -327,13 +392,16 @@ def render_snapshot_text(cfg: Config) -> str:
     ) or "local"
     lines = [
         (
-            f"ZAMA SHIPPING [{snap['time']}] [{stealth_tag}]  solvers={snap['solvers']}+{snap['auto_routes']}  "
+            f"ZAMA SHIPPING [{snap['time']}] [{snap['verbatim_state']}]  solvers={snap['solvers']}+{snap['auto_routes']}  "
             f"active={len(snap['active'])}  zerodays={snap.get('zerodays', 0)}  "
-            f"verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}"
+            f"verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}  "
+            f"alerts={'ON' if snap.get('wave_notify') else 'OFF'}"
         ),
+        f"STATUS: {snap['verbatim_reason']}",
         (
-            f"HOST load={sys_info['load1']}/{sys_info['cpus']}cpu  lean={sys_info['lean_procs']}  "
-            f"fleet=[{fleet_str}]  daemons=[{daemons}]"
+            f"HOST load={sys_info['load1']}/{sys_info['cpus']}cpu  "
+            f"mem={sys_info.get('mem_used_gb', 0)}/{sys_info.get('mem_total_gb', 0)}G  "
+            f"lean={sys_info['lean_procs']}  fleet=[{fleet_str}]  daemons=[{daemons}]"
         ),
         "-" * 92,
         (
@@ -449,20 +517,33 @@ def _render_ansi_frame(
 ) -> list[str]:
     by_st = snap["summary"]["by_status"]
     sys_info = snap["sys"]
-    sup_up = is_supervisor_running(cfg)
+    sup_up = bool(snap.get("supervisor_up", is_supervisor_running(cfg)))
     stealth = bool(snap["stealth"])
-    state_s = f"{AM}{BLD}◐ ASLEEP{RST}" if stealth else f"{OK}{BLD}● AWAKE{RST}"
-    sup_s = f"{OK}●{RST} {G}supervisor{RST}" if sup_up else f"{RB}○ supervisor stopped{RST}"
+    v_state = str(snap.get("verbatim_state", "IDLE"))
+    v_reason = str(snap.get("verbatim_reason", ""))
+    wave_notify = bool(snap.get("wave_notify", True))
+    if v_state == "WORKING":
+        state_s = f"{OK}{BLD}● WORKING{RST}"
+    elif v_state == "SLEEPING":
+        state_s = f"{AM}{BLD}◐ SLEEPING{RST}"
+    elif v_state == "OFFLINE":
+        state_s = f"{RB}{BLD}■ OFFLINE{RST}"
+    elif v_state in ("DESK_ERROR", "STALLED"):
+        state_s = f"{R}{BLD}▲ {v_state}{RST}"
+    else:
+        state_s = f"{W}{BLD}○ {v_state}{RST}"
+    sup_s = f"{OK}●{RST} {G}supervisor{RST}" if sup_up else f"{RB}○ stopped{RST}"
+    notif_s = f"{OK}alerts:ON{RST}" if wave_notify else f"{D}alerts:OFF{RST}"
     daemons = [
         f"{OK if v.get('pid') else R}{k}{RST}"
         for k, v in snap.get("pids", {}).items()
     ]
     daemons_s = f"{D}·{RST}".join(daemons)
 
-    # Header (exact Shipping 2-line style)
+    # Header (exact Shipping 2-line style + verbatim status banner)
     left1 = (
         f" {RB}▍{RST}{W}{BLD}zama{RST}  {G}autonomous race{RST}   {state_s}   "
-        f"{G}solvers{RST} {W}{snap['solvers']}{D}+{PC}{snap['auto_routes']}{RST}   {sup_s}"
+        f"{G}solvers{RST} {W}{snap['solvers']}{D}+{PC}{snap['auto_routes']}{RST}   {sup_s}   {notif_s}"
         + (f"  {daemons_s}" if daemons_s else "")
     )
     right1 = f"{W}{BLD}{snap['time']}{RST} "
@@ -490,6 +571,13 @@ def _render_ansi_frame(
         f"{G}zerodays{RST} {zd_s}   {G}fleet{RST} {fleet_s}"
     )
     out.append(line2)
+    # Verbatim status line (why working or why idle)
+    v_col = OK if v_state == "WORKING" else (AM if v_state in ("SLEEPING", "STARTING") else (R if v_state in ("OFFLINE", "DESK_ERROR", "STALLED") else W))
+    wave_alert = snap.get("last_wave_alert") or {}
+    wave_badge = ""
+    if wave_alert and (time.time() - float(wave_alert.get("ts") or 0.0)) < 1800:
+        wave_badge = f"   {PC}{BLD}[NEW WAVE {wave_alert.get('kind', '')} · {wave_alert.get('count', 0)}u]{RST}"
+    out.append(f" {G}status{RST} {v_col}{v_reason}{RST}{wave_badge}")
     out.append("")
 
     # Responsive 2-column (wide >= 145) or stacked layout
@@ -507,6 +595,19 @@ def _render_ansi_frame(
     lcol = RB if load_ratio > 0.85 else (AM if load_ratio > 0.6 else OK)
     load_bar = f"{lcol}{'█' * filled}{D}{'░' * (bar_w - filled)}{RST}"
     side.append(f" {G}load{RST}  {load_bar} {W}{BLD}{sys_info['load1']:.2f}{RST}{G}/{sys_info['cpus']}cpu{RST}  {G}lean{RST} {W}{sys_info['lean_procs']}{RST}")
+    mem_u = float(sys_info.get("mem_used_gb") or 0.0)
+    mem_t = float(sys_info.get("mem_total_gb") or 0.0)
+    if mem_t > 0:
+        mr = min(1.0, mem_u / mem_t)
+        mf = int(round(mr * bar_w))
+        mcol = RB if mr > 0.88 else (AM if mr > 0.72 else OK)
+        mbar = f"{mcol}{'█' * mf}{D}{'░' * (bar_w - mf)}{RST}"
+        side.append(f" {G}mem {RST}  {mbar} {W}{BLD}{mem_u:.1f}{RST}{G}/{mem_t:.0f}G{RST}")
+    rt = snap.get("runtime") or {}
+    side.append(
+        f" {G}board{RST} {W}{rt.get('board_open', 0)}{RST}{G} open · {W}{rt.get('board_claimed_or_pr', 0)}{RST}{G} PRs · "
+        f"{PC if rt.get('board_uncovered', 0) else G}{rt.get('board_uncovered', 0)}{RST}{G} uncov{RST}"
+    )
     side.append(f" {G}fleet{RST} {fleet_s}   {G}lock{RST} {OK + 'held' if sup_up else D + 'idle'}{RST}")
     side.append("")
 
@@ -601,8 +702,8 @@ def _render_ansi_frame(
         footer = f" {OK}{flash_msg}{RST}"
     else:
         footer = (
-            f"{D} q quit (keeps daemon) · s sleep/wake · v {'hide' if show_noise else 'show'} noise "
-            f"· e export JSONL · k stop daemon{RST}"
+            f"{D} q quit · s sleep/wake · a start/awake · k stop all · n wave alerts "
+            f"· v {'hide' if show_noise else 'show'} noise · e export{RST}"
         )
     out.append(footer)
     return [_fit(line, width) + "\x1b[K" for line in out]
@@ -621,6 +722,7 @@ def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
     flash_until = 0.0
     last_snap_t = 0.0
     snap = collect_snapshot(cfg)
+    last_seen_wave_ts = float((snap.get("last_wave_alert") or {}).get("ts") or 0.0)
 
     try:
         tty.setcbreak(fd)
@@ -631,6 +733,14 @@ def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
             if now - last_snap_t >= max(0.25, refresh_s):
                 snap = collect_snapshot(cfg)
                 last_snap_t = now
+                wa = snap.get("last_wave_alert") or {}
+                wa_ts = float(wa.get("ts") or 0.0)
+                if wa_ts > last_seen_wave_ts:
+                    last_seen_wave_ts = wa_ts
+                    if snap.get("wave_notify", True):
+                        out.write("\a")
+                        flash_msg = f"NEW WAVE ({wa.get('kind', '')}): {wa.get('count', 0)} units — {str(wa.get('sample_title', ''))[:60]}"
+                        flash_until = now + 8.0
             if flash_msg and now > flash_until:
                 flash_msg = ""
 
@@ -663,7 +773,19 @@ def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
                     break
                 elif ch in ("s", "S"):
                     now_on = set_stealth(cfg, not is_stealth(cfg))
-                    flash_msg = f"Stealth {'ON (paused)' if now_on else 'OFF (active)'}"
+                    flash_msg = f"Sleep mode {'ON (paused)' if now_on else 'OFF (awake)'}"
+                    flash_until = time.monotonic() + 3.0
+                    last_snap_t = 0.0
+                elif ch in ("a", "A"):
+                    if is_stealth(cfg):
+                        set_stealth(cfg, False)
+                    started = ensure_supervisor_running(cfg)
+                    flash_msg = "Supervisor started" if started else "Supervisor already awake"
+                    flash_until = time.monotonic() + 3.0
+                    last_snap_t = 0.0
+                elif ch in ("n", "N"):
+                    now_n = set_wave_notify_enabled(cfg, not is_wave_notify_enabled(cfg))
+                    flash_msg = f"New-wave notifications: {'ON' if now_n else 'OFF'}"
                     flash_until = time.monotonic() + 3.0
                     last_snap_t = 0.0
                 elif ch in ("v", "V"):

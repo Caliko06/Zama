@@ -18,6 +18,7 @@ from .config import Config
 from .fleet import FleetHealth, parse_fleet_spec, run_remote_solver, select_node
 from .ledger import Ledger, Receipt, sha256_file, sha256_text
 from .registry import SolverRegistry, row_statement_text, row_unit_id
+from .status import build_poll_reason, write_runtime_status
 from .upstream import UpstreamBridge, prelint_lean
 
 DEFAULT_BOARD_URL = "https://pequalnp.com/desk/board"
@@ -380,7 +381,13 @@ def run_race(
                         _print_rec(rec)
                         continue
 
-                    lint = prelint_lean(sres.lean_path)
+                    _k_match = re.search(r"\bk=(\d+)\b", sres.stdout or "")
+                    value_k: int | None = int(_k_match.group(1)) if (_k_match and str(row.get("kind") or "") == "value") else None
+                    lint = prelint_lean(
+                        sres.lean_path,
+                        template=str(row.get("template") or "") or None,
+                        value_k=value_k,
+                    )
                     proof_hash = sha256_file(sres.lean_path)
                     if not lint.ok:
                         reason = "; ".join(lint.errors[:3])
@@ -433,6 +440,8 @@ def run_race(
                         "proof_hash": proof_hash,
                         "size_bytes": lint.size_bytes,
                         "solve_elapsed_s": sres.elapsed_s,
+                        "value_k": value_k,
+                        "reserved": bool(row.get("reserved")),
                     }))
                     handed_off = True
                     break
@@ -543,7 +552,12 @@ def run_race(
                         ledger.upsert_unit(unit_id, state="SUBMITTING", solver=job["solver"], worker=wname, detail=submit_detail)
                     events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="submitting")
                     sub = (
-                        bridge.submit_ahead(unit_id, job["lean_path"])
+                        bridge.submit_ahead(
+                            unit_id,
+                            job["lean_path"],
+                            value_k=job.get("value_k"),
+                            reserved=bool(job.get("reserved")),
+                        )
                         if solve_ahead
                         else bridge.submit(unit_id, job["lean_path"])
                     )
@@ -603,6 +617,13 @@ def run_race(
     try:
         while True:
             if (cfg.runs_dir / "SLEEPING").exists():
+                write_runtime_status(
+                    cfg,
+                    state="SLEEPING",
+                    reason="Paused by user in sleep mode (press s to wake)",
+                    inflight=len(in_flight),
+                    submit_mode=bool(submit and not standalone_lean),
+                )
                 print("[race] stealth mode ON (runs/SLEEPING) — pausing solve/submit")
                 if once:
                     return 0
@@ -640,21 +661,40 @@ def run_race(
                         "total_elapsed_s": 0.0,
                     })
 
-            board = fetch_board(board_source)
-            claimed = fetch_claimed_units_cached() if (skip_claimed and is_live_board) else set()
+            board_err: str | None = None
+            try:
+                board = fetch_board(board_source)
+            except Exception as e:
+                board = []
+                board_err = str(e)[:120]
+
+            claimed = fetch_claimed_units_cached() if (skip_claimed and is_live_board and not board_err) else set()
             with ledger_lock:
                 done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
 
             candidates = []
             fresh_ids: list[str] = []
+            matched_open = 0
+            claimed_or_pr_count = 0
+            already_solved_count = 0
+            uncovered_count = 0
             for row in board:
                 uid = row_unit_id(row)
-                if uid in done_ids or uid in claimed:
+                has_solver = registry.match(row) is not None
+                if has_solver:
+                    matched_open += 1
+                else:
+                    uncovered_count += 1
+                if uid in done_ids:
+                    already_solved_count += 1
+                    continue
+                if uid in claimed:
+                    claimed_or_pr_count += 1
                     continue
                 with in_flight_lock:
                     if uid in in_flight:
                         continue
-                if registry.match(row):
+                if has_solver:
                     candidates.append(row)
                     if seen_board_ids and uid not in seen_board_ids:
                         fresh_ids.append(uid)
@@ -685,6 +725,30 @@ def run_race(
                     in_flight.add(uid)
                 solve_q.put((idx, next(seq_gen), row))
                 enqueued += 1
+
+            st_code, st_reason = build_poll_reason(
+                board_open=len(board),
+                board_error=board_err,
+                enqueued=enqueued,
+                inflight=len(in_flight),
+                matched_open=matched_open,
+                claimed_or_pr=claimed_or_pr_count,
+                already_solved=already_solved_count,
+                uncovered=uncovered_count,
+                submit_mode=bool(submit and not standalone_lean),
+            )
+            write_runtime_status(
+                cfg,
+                state=st_code,
+                reason=st_reason,
+                board_open=len(board),
+                board_matched=matched_open,
+                board_claimed_or_pr=claimed_or_pr_count,
+                board_already_solved=already_solved_count,
+                board_uncovered=uncovered_count,
+                inflight=len(in_flight),
+                submit_mode=bool(submit and not standalone_lean),
+            )
 
             print(
                 f"[race] board={len(board)} claimed_skip={len(claimed)} enqueued={enqueued} "
