@@ -117,6 +117,40 @@ def _already_solved_units(ledger: Ledger) -> set[str]:
     return {str(r["unit_id"]) for r in rows}
 
 
+def _run_remote_solver(
+    remote_host: str,
+    solver_name: str,
+    row_path: Path,
+    out_dir: Path,
+    timeout_s: int,
+):
+    """Best-effort offload of a solver invocation over SSH when ZAMA_REMOTE_WORKER is configured."""
+    from .registry import SolveResult
+
+    remote_tmp = f"/tmp/zama_{row_path.stem}"
+    t0 = time.monotonic()
+    try:
+        subprocess.run(["ssh", "-o", "ConnectTimeout=5", remote_host, f"mkdir -p {remote_tmp}"], check=True, capture_output=True, timeout=15)
+        subprocess.run(["scp", "-q", str(row_path), f"{remote_host}:{remote_tmp}/row.json"], check=True, capture_output=True, timeout=15)
+        proc = subprocess.run(
+            ["ssh", "-o", "ConnectTimeout=5", remote_host,
+             f"cd ~/Zama/solvers/{solver_name} && python3 solve.py {remote_tmp}/row.json {remote_tmp}"],
+            capture_output=True, text=True, timeout=timeout_s,
+        )
+        elapsed = time.monotonic() - t0
+        if proc.returncode != 0:
+            return None
+        m = re.search(r"^OK\s+(\S+)", proc.stdout, re.MULTILINE)
+        if not m:
+            return None
+        rpath = m.group(1)
+        local_dst = out_dir / Path(rpath).name
+        subprocess.run(["scp", "-q", f"{remote_host}:{rpath}", str(local_dst)], check=True, capture_output=True, timeout=20)
+        return SolveResult(True, solver_name, local_dst, elapsed, proc.stdout, proc.stderr)
+    except Exception:
+        return None
+
+
 def run_race(
     cfg: Config,
     *,
@@ -172,7 +206,12 @@ def run_race(
                     continue
 
             events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="solve", status="running")
-            sres = registry.run(spec, row_path, run_dir)
+            sres = None
+            # Optional remote SSH worker offload (odd units when ZAMA_REMOTE_WORKER is set)
+            if cfg.remote_worker and (idx % 2 == 1):
+                sres = _run_remote_solver(cfg.remote_worker, spec.name, row_path, run_dir, spec.timeout_s)
+            if sres is None or not sres.ok:
+                sres = registry.run(spec, row_path, run_dir)
             if not sres.ok or sres.lean_path is None:
                 rec = Receipt(
                     unit_id=unit_id,

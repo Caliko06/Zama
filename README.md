@@ -52,16 +52,18 @@ Today, most automated setups are fragile personal scripts tied to one laptop, on
    ```bash
    ./zama run --row tests/fixtures/sample_notcover6.json
    ```
-5. **Race the live `pequalnp.com` board in parallel (skips open rival PRs automatically) and watch the live TUI:**
+5. **Launch the full Shipping stack in 1 command (parallel race + auto-distiller + watchdog/Lean guard + live TUI):**
    ```bash
-   ./zama race --workers 6 --lean-slots 3 --once
-   ./zama race --workers 6 --lean-slots 3 --submit
-   ./zama ui
+   ./zama ship                  # or `./zama shipping` (dry-run by default)
+   ./zama ship --submit         # full autonomous mode with PR submission
    ```
-6. **Or run a single sequential desk cycle (`tools/pnp.sh next`):**
+6. **Or run individual subsystems separately:**
    ```bash
-   ./zama run --once
-   ./zama run --once --submit
+   ./zama race --workers 6 --lean-slots 3 --once   # parallel board race (skips claimed PRs)
+   ./zama distill --once                           # detect unknown families & synthesize Lean-verified solvers
+   ./zama watch --guard-only --dry-run             # watchdog + Lean RSS/timeout guard
+   ./zama ui                                       # live curses TUI dashboard
+   ./zama run --once                               # single sequential tools/pnp.sh next cycle
    ```
 7. **Inspect or share your verifiable research ledger:**
    ```bash

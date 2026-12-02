@@ -1,0 +1,203 @@
+"""Portable supervisor ("el vigilante") + Lean RSS/timeout guard (macOS & Linux)."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import Config
+from .race import EventLog
+
+
+def parse_etime_seconds(etime: str) -> int:
+    """Parse `ps` etime (`[[dd-]hh:]mm:ss`) into total seconds."""
+    s = etime.strip()
+    days = 0
+    if "-" in s:
+        d_str, s = s.split("-", 1)
+        days = int(d_str)
+    parts = [int(p) for p in s.split(":")]
+    if len(parts) == 2:
+        return days * 86400 + parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return 0
+
+
+def guard_lean_processes(
+    max_rss_mb: int = 8192,
+    max_secs: int = 300,
+    events: EventLog | None = None,
+    dry_run: bool = False,
+) -> list[tuple[int, str]]:
+    """Inspect running `lean` processes; kill any exceeding RSS or elapsed caps."""
+    killed: list[tuple[int, str]] = []
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid=,rss=,etime=,comm="],
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return killed
+
+    for line in out.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        pid_s, rss_kb_s, etime_s, comm = parts
+        base = os.path.basename(comm)
+        if base != "lean":
+            continue
+        try:
+            pid = int(pid_s)
+            rss_mb = int(rss_kb_s) // 1024
+            age_s = parse_etime_seconds(etime_s)
+        except ValueError:
+            continue
+
+        reason = ""
+        if rss_mb > max_rss_mb:
+            reason = f"rss={rss_mb}MB > {max_rss_mb}MB"
+        elif age_s > max_secs:
+            reason = f"age={age_s}s > {max_secs}s"
+
+        if reason:
+            if not dry_run:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    continue
+            killed.append((pid, reason))
+            if events is not None:
+                events.emit(
+                    worker="grd",
+                    unit_id=f"pid-{pid}",
+                    solver="lean-guard",
+                    phase="guard",
+                    status="killed" if not dry_run else "would_kill",
+                    elapsed_s=float(age_s),
+                    detail=reason,
+                )
+    return killed
+
+
+@dataclass
+class ManagedProc:
+    name: str
+    cmd: list[str]
+    proc: subprocess.Popen[str] | None = None
+    restarts: int = 0
+    last_start: float = 0.0
+
+
+class Supervisor:
+    """Keeps race + optional distill alive and runs the Lean guard on a fixed cadence."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        *,
+        workers: int = 4,
+        lean_slots: int = 2,
+        submit: bool = False,
+        enable_distill: bool = True,
+        max_rss_mb: int = 8192,
+        max_lean_secs: int = 300,
+    ) -> None:
+        self.cfg = cfg
+        self.max_rss_mb = max_rss_mb
+        self.max_lean_secs = max_lean_secs
+        self.events = EventLog(cfg.runs_dir / "events.jsonl")
+        self.pids_path = cfg.runs_dir / "pids.json"
+        self._stop = False
+
+        zama_cli = str(cfg.root / "zama")
+        race_cmd = [
+            sys.executable, zama_cli, "race",
+            "--workers", str(workers),
+            "--lean-slots", str(lean_slots),
+        ]
+        if submit:
+            race_cmd.append("--submit")
+
+        self.managed: list[ManagedProc] = [ManagedProc("race", race_cmd)]
+        if enable_distill and cfg.ai_providers:
+            self.managed.append(ManagedProc("distill", [sys.executable, zama_cli, "distill"]))
+
+    def _write_pids(self) -> None:
+        self.pids_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            m.name: {"pid": m.proc.pid if m.proc and m.proc.poll() is None else None, "restarts": m.restarts}
+            for m in self.managed
+        }
+        self.pids_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def start_all(self) -> None:
+        log_dir = self.cfg.runs_dir / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        for m in self.managed:
+            if m.proc is None or m.proc.poll() is not None:
+                log_f = (log_dir / f"{m.name}.log").open("a", encoding="utf-8")
+                m.proc = subprocess.Popen(m.cmd, cwd=str(self.cfg.root), stdout=log_f, stderr=subprocess.STDOUT, text=True)
+                m.last_start = time.monotonic()
+                self.events.emit(
+                    worker="sup",
+                    unit_id=m.name,
+                    solver="watchdog",
+                    phase="watch",
+                    status="started",
+                    detail=f"pid={m.proc.pid} restarts={m.restarts}",
+                )
+        self._write_pids()
+
+    def tick(self) -> None:
+        for m in self.managed:
+            if m.proc is not None and m.proc.poll() is not None:
+                rc = m.proc.returncode
+                m.restarts += 1
+                self.events.emit(
+                    worker="sup",
+                    unit_id=m.name,
+                    solver="watchdog",
+                    phase="watch",
+                    status="restarting",
+                    detail=f"exited rc={rc}, restart #{m.restarts}",
+                )
+                m.proc = None
+        self.start_all()
+        guard_lean_processes(self.max_rss_mb, self.max_lean_secs, events=self.events)
+
+    def stop_all(self) -> None:
+        self._stop = True
+        for m in self.managed:
+            if m.proc is not None and m.proc.poll() is None:
+                m.proc.terminate()
+        for m in self.managed:
+            if m.proc is not None:
+                try:
+                    m.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    m.proc.kill()
+        self._write_pids()
+
+    def run_forever(self, interval_s: float = 5.0) -> int:
+        def _sig(_signum: int, _frame: object) -> None:
+            self._stop = True
+
+        signal.signal(signal.SIGINT, _sig)
+        signal.signal(signal.SIGTERM, _sig)
+        self.start_all()
+        try:
+            while not self._stop:
+                time.sleep(interval_s)
+                if not self._stop:
+                    self.tick()
+        finally:
+            self.stop_all()
+        return 0

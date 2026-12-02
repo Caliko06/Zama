@@ -11,11 +11,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from zama_core.config import load_config
+from zama_core.distill import family_signature, find_unknown_families, slug_from_signature
 from zama_core.ledger import Ledger, Receipt, sha256_text
 from zama_core.race import EventLog, fetch_board
 from zama_core.registry import SolverRegistry
 from zama_core.tui import render_snapshot_text
 from zama_core.upstream import prelint_lean
+from zama_core.watch import guard_lean_processes, parse_etime_seconds
 
 
 class TestPreLint(unittest.TestCase):
@@ -146,6 +148,29 @@ class TestRaceAndTUI(unittest.TestCase):
                     os.environ.pop("ZAMA_RUNS_DIR", None)
                 else:
                     os.environ["ZAMA_RUNS_DIR"] = old_runs
+
+
+class TestDistillAndWatch(unittest.TestCase):
+    def test_unknown_family_grouping_and_slug(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        board = [
+            {"id": "L-new-1", "title": "Novel 9-bit table 123 has parity 1"},
+            {"id": "L-new-2", "title": "Novel 9-bit table 456 has parity 0"},
+            {"id": "L-new-3", "title": "One-off mystery 7"},
+        ]
+        unknowns = find_unknown_families(reg, board, min_open=2)
+        self.assertEqual(len(unknowns), 1)
+        sig, rows = unknowns[0]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sig, "Novel <N>-bit table <N> has parity <N>")
+        self.assertTrue(slug_from_signature(sig).startswith("auto_novel_bit_table_has_"))
+
+    def test_etime_parser_and_dry_run_guard(self) -> None:
+        self.assertEqual(parse_etime_seconds("02:15"), 135)
+        self.assertEqual(parse_etime_seconds("01:02:03"), 3723)
+        self.assertEqual(parse_etime_seconds("2-00:00:10"), 172810)
+        flagged = guard_lean_processes(max_rss_mb=999_999, max_secs=999_999, dry_run=True)
+        self.assertEqual(flagged, [])
 
 
 class TestConfig(unittest.TestCase):

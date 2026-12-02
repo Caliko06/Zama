@@ -13,12 +13,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from zama_core.config import load_config
+from zama_core.distill import run_distill_scan
 from zama_core.ledger import Ledger
 from zama_core.race import run_race
 from zama_core.registry import SolverRegistry
 from zama_core.runner import process_row, run_loop
 from zama_core.tui import render_snapshot_text, run_tui
 from zama_core.upstream import UpstreamBridge, prelint_lean
+from zama_core.watch import Supervisor, guard_lean_processes
 
 
 def cmd_init(_args: argparse.Namespace) -> int:
@@ -174,6 +176,74 @@ def cmd_ui(args: argparse.Namespace) -> int:
     return run_tui(cfg, refresh_s=args.refresh)
 
 
+def cmd_distill(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    return run_distill_scan(
+        cfg,
+        board_source=args.board,
+        min_open=args.min_open,
+        max_families=args.max_families,
+        once=args.once,
+        poll_s=args.poll,
+        ref_lean=args.ref_lean,
+    )
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    if args.guard_only:
+        killed = guard_lean_processes(args.max_rss_mb, args.max_lean_secs, dry_run=args.dry_run)
+        print(f"lean-guard: {len(killed)} processes {'flagged' if args.dry_run else 'terminated'}")
+        return 0
+    sup = Supervisor(
+        cfg,
+        workers=args.workers,
+        lean_slots=args.lean_slots,
+        submit=args.submit,
+        enable_distill=not args.no_distill,
+        max_rss_mb=args.max_rss_mb,
+        max_lean_secs=args.max_lean_secs,
+    )
+    return sup.run_forever(interval_s=args.interval)
+
+
+def cmd_ship(args: argparse.Namespace) -> int:
+    """One-command Shipping experience: supervised race + distill + Lean guard + live TUI."""
+    import threading
+
+    cfg = load_config(ROOT)
+    sup = Supervisor(
+        cfg,
+        workers=args.workers,
+        lean_slots=args.lean_slots,
+        submit=args.submit,
+        enable_distill=not args.no_distill,
+        max_rss_mb=args.max_rss_mb,
+        max_lean_secs=args.max_lean_secs,
+    )
+    sup.start_all()
+    if args.detach:
+        print(f"Zama Shipping started in background (PIDs in {sup.pids_path}). Run `./zama ui` to watch.")
+        return 0
+
+    stop_ev = threading.Event()
+
+    def _watch_bg() -> None:
+        while not stop_ev.wait(5.0):
+            sup.tick()
+
+    t = threading.Thread(target=_watch_bg, daemon=True)
+    t.start()
+    try:
+        if not args.snapshot and sys.stdin.isatty() and sys.stdout.isatty():
+            return run_tui(cfg, refresh_s=1.0)
+        print(render_snapshot_text(cfg))
+        return 0
+    finally:
+        stop_ev.set()
+        sup.stop_all()
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="zama", description="Zama: reproducible pequalnp.com research harness")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -227,6 +297,38 @@ def main() -> int:
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")
     uip.add_argument("--refresh", type=float, default=1.0, help="TUI refresh interval in seconds")
     uip.set_defaults(func=cmd_ui)
+
+    dp = sub.add_parser("distill", help="Auto-discover unknown board families and synthesize Lean-verified solvers")
+    dp.add_argument("--board", help="Local JSON board file or custom board URL")
+    dp.add_argument("--min-open", type=int, default=2, help="Minimum open units to consider a new family")
+    dp.add_argument("--max-families", type=int, default=1, help="Max families to attempt per pass")
+    dp.add_argument("--once", action="store_true", help="Run one scan pass and exit")
+    dp.add_argument("--poll", type=int, default=120, help="Poll interval in seconds")
+    dp.add_argument("--ref-lean", help="Optional local reference .lean proof file")
+    dp.set_defaults(func=cmd_distill)
+
+    wp = sub.add_parser("watch", help="Supervisor watchdog (keeps race + distill alive + Lean RSS/time guard)")
+    wp.add_argument("--workers", type=int, default=4)
+    wp.add_argument("--lean-slots", type=int, default=2)
+    wp.add_argument("--submit", action="store_true")
+    wp.add_argument("--no-distill", action="store_true")
+    wp.add_argument("--max-rss-mb", type=int, default=8192)
+    wp.add_argument("--max-lean-secs", type=int, default=300)
+    wp.add_argument("--interval", type=float, default=5.0)
+    wp.add_argument("--guard-only", action="store_true", help="Run one Lean guard sweep and exit")
+    wp.add_argument("--dry-run", action="store_true", help="With --guard-only, report without killing")
+    wp.set_defaults(func=cmd_watch)
+
+    shp = sub.add_parser("ship", aliases=["shipping"], help="Full Shipping mode: race + distill + watchdog + live TUI in 1 command")
+    shp.add_argument("--workers", type=int, default=4)
+    shp.add_argument("--lean-slots", type=int, default=2)
+    shp.add_argument("--submit", action="store_true")
+    shp.add_argument("--no-distill", action="store_true")
+    shp.add_argument("--max-rss-mb", type=int, default=8192)
+    shp.add_argument("--max-lean-secs", type=int, default=300)
+    shp.add_argument("--detach", action="store_true", help="Start supervised stack in background without opening TUI")
+    shp.add_argument("--snapshot", action="store_true", help="Print one snapshot and exit cleanly")
+    shp.set_defaults(func=cmd_ship)
 
     args = p.parse_args()
     return int(args.func(args))

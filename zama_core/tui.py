@@ -38,6 +38,15 @@ def _throughput_last_hour(ledger: Ledger) -> tuple[int, int]:
     return int(row_v["n"]), int(row_s["n"])
 
 
+def _read_pids(pids_path: Path) -> dict[str, Any]:
+    if not pids_path.is_file():
+        return {}
+    try:
+        return json.loads(pids_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def collect_snapshot(cfg: Config) -> dict[str, Any]:
     reg = SolverRegistry(cfg.root / "solvers")
     ledger = Ledger(cfg.ledger_path)
@@ -48,6 +57,7 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
     finally:
         ledger.close()
     events = _read_recent_events(cfg.runs_dir / "events.jsonl", limit=18)
+    pids = _read_pids(cfg.runs_dir / "pids.json")
     return {
         "time": time.strftime("%H:%M:%S"),
         "solvers": len(reg.solvers),
@@ -56,6 +66,7 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         "summary": summary,
         "events": events,
         "recent_receipts": recent_receipts,
+        "pids": pids,
     }
 
 
@@ -64,8 +75,11 @@ def render_snapshot_text(cfg: Config) -> str:
     snap = collect_snapshot(cfg)
     s = snap["summary"]
     by_st = s["by_status"]
+    daemons = " ".join(
+        f"{k}:{'UP' if v.get('pid') else 'DOWN'}" for k, v in snap["pids"].items()
+    ) or "manual"
     lines = [
-        f"ZAMA LIVE  [{snap['time']}]  solvers={snap['solvers']}  verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}",
+        f"ZAMA LIVE  [{snap['time']}]  solvers={snap['solvers']}  verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}  [{daemons}]",
         "-" * 78,
         (
             f"VERIFIED: {by_st.get('verified', 0):<5d} "
@@ -92,7 +106,10 @@ def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
     """Interactive curses dashboard (`q` quit, `r` refresh, `e` export JSONL)."""
 
     def _draw(stdscr: Any) -> None:
-        curses.curs_set(0)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
         stdscr.nodelay(True)
         stdscr.timeout(int(refresh_s * 1000))
         if curses.has_colors():
