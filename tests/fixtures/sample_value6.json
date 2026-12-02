@@ -1,0 +1,7 @@
+{
+  "id": "L-meta-125881",
+  "kind": "value",
+  "title": "The six-input function with table 12804209905346919709 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+  "template": "PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 \u2192 Bool => (12804209905346919709 : \u2115).testBit (PEqualNP.MetaComplexity.tableIndex x)) @@VALUE@@ \u2227\n  \u2200 t : \u2115, PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 \u2192 Bool => (12804209905346919709 : \u2115).testBit (PEqualNP.MetaComplexity.tableIndex x)) t \u2192 @@VALUE@@ \u2264 t",
+  "value_max": 10
+}
