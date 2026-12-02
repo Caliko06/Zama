@@ -903,7 +903,7 @@ int main(int argc, char** argv) {
 
         // Balanced per-node budget: fast in Lean while strong enough for K=12..13
         uint64_t base_budget = (s <= 6) ? 3000 : (s == 7) ? 4000 : (s == 8) ? 6000 :
-                               (s == 9) ? 10000 : (s == 10) ? 25000 : (s == 11) ? 45000 : 80000;
+                               (s == 9) ? 15000 : (s == 10) ? 40000 : (s == 11) ? 90000 : 400000;
 
         for (uint64_t M : masks_by_sz[s]) {
             if (std::chrono::duration<double>(Clock::now() - t_start).count() > time_budget) break;
