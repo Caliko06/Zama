@@ -1,4 +1,4 @@
-"""Portable supervisor ("el vigilante") + Lean RSS/timeout guard (macOS & Linux)."""
+"""Portable supervisor watchdog + Lean RSS/timeout guard (macOS & Linux)."""
 from __future__ import annotations
 
 import json
@@ -105,7 +105,9 @@ class Supervisor:
         *,
         workers: int = 4,
         lean_slots: int = 2,
+        submit_slots: int = 1,
         submit: bool = False,
+        enable_autoprobe: bool = True,
         enable_distill: bool = True,
         max_rss_mb: int = 8192,
         max_lean_secs: int = 300,
@@ -122,11 +124,14 @@ class Supervisor:
             sys.executable, zama_cli, "race",
             "--workers", str(workers),
             "--lean-slots", str(lean_slots),
+            "--submit-slots", str(submit_slots),
         ]
         if submit:
             race_cmd.append("--submit")
 
         self.managed: list[ManagedProc] = [ManagedProc("race", race_cmd)]
+        if enable_autoprobe:
+            self.managed.append(ManagedProc("autoprobe", [sys.executable, zama_cli, "autoprobe"]))
         if enable_distill and cfg.ai_providers:
             self.managed.append(ManagedProc("distill", [sys.executable, zama_cli, "distill"]))
 

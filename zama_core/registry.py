@@ -49,9 +49,11 @@ def row_unit_id(row: dict[str, Any]) -> str:
 
 
 class SolverRegistry:
-    def __init__(self, solvers_dir: Path) -> None:
+    def __init__(self, solvers_dir: Path, auto_waves_path: Path | None = None) -> None:
         self.solvers_dir = solvers_dir
+        self.auto_waves_path = auto_waves_path
         self.solvers: list[SolverSpec] = self._discover()
+        self.auto_routes: list[tuple[str, SolverSpec]] = self._load_auto_routes()
 
     def _discover(self) -> list[SolverSpec]:
         specs: list[SolverSpec] = []
@@ -73,8 +75,46 @@ class SolverRegistry:
             )
         return specs
 
+    def _load_auto_routes(self) -> list[tuple[str, SolverSpec]]:
+        if self.auto_waves_path is None or not self.auto_waves_path.is_file():
+            return []
+        try:
+            entries = json.loads(self.auto_waves_path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        if not isinstance(entries, list):
+            return []
+        by_name = {s.name: s for s in self.solvers}
+        routes: list[tuple[str, SolverSpec]] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            spec = by_name.get(str(entry.get("solver") or ""))
+            rx = str(entry.get("match_regex") or "")
+            if spec and rx:
+                routes.append((rx, spec))
+        return routes
+
+    def reload(self) -> None:
+        """Hot-reload solver manifests and autoprobe-discovered wave routes."""
+        self.solvers = self._discover()
+        self.auto_routes = self._load_auto_routes()
+
     def match(self, row: dict[str, Any]) -> list[SolverSpec]:
-        return [s for s in self.solvers if s.matches(row)]
+        matched: list[SolverSpec] = [s for s in self.solvers if s.matches(row)]
+        seen = {s.name for s in matched}
+        if self.auto_routes:
+            blob = row_statement_text(row)
+            for rx, spec in self.auto_routes:
+                if spec.name in seen:
+                    continue
+                try:
+                    if re.search(rx, blob, re.DOTALL):
+                        matched.append(spec)
+                        seen.add(spec.name)
+                except re.error:
+                    continue
+        return matched
 
     def build_all(self) -> list[tuple[str, bool, str]]:
         results: list[tuple[str, bool, str]] = []

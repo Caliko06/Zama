@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zama"
+version = "0.3.0"
+description = "Open-source, model-agnostic Lean 4 theorem-proving harness for pequalnp.com"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["lean4", "formal-verification", "theorem-proving", "pequalnp", "p-vs-np"]
+
+[tool.setuptools]
+script-files = ["zama"]
+
+[tool.setuptools.packages.find]
+include = ["zama_core*"]

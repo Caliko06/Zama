@@ -156,6 +156,7 @@ def run_race(
     *,
     workers: int | None = None,
     lean_slots: int | None = None,
+    submit_slots: int = 1,
     submit: bool = False,
     standalone_lean: bool = False,
     once: bool = True,
@@ -166,8 +167,9 @@ def run_race(
 ) -> int:
     n_workers = max(1, workers or min(os.cpu_count() or 4, 8))
     n_lean = max(1, lean_slots or min(n_workers, 4))
+    n_submit = max(1, submit_slots)
 
-    registry = SolverRegistry(cfg.root / "solvers")
+    registry = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     ok, msg = bridge.is_ready()
     if not ok:
@@ -176,6 +178,7 @@ def run_race(
 
     events = EventLog(cfg.runs_dir / "events.jsonl")
     lean_sem = threading.Semaphore(n_lean)
+    submit_sem = threading.Semaphore(n_submit)
     ledger_lock = threading.Lock()
     ledger = Ledger(cfg.ledger_path)
 
@@ -289,10 +292,20 @@ def run_race(
                 continue
 
             status = "verified"
+            submit_detail = f"{lint.size_bytes} B"
             if submit and not standalone_lean:
                 events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="running")
-                sub = bridge.submit(unit_id, sres.lean_path)
-                status = "submitted" if sub.rc == 0 else "verified"
+                with submit_sem:
+                    sub = bridge.submit(unit_id, sres.lean_path)
+                if sub.rc == 0:
+                    status = "submitted"
+                else:
+                    status = "verified"
+                    submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
+                    events.emit(
+                        worker=wname, unit_id=unit_id, solver=spec.name, phase="submit",
+                        status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail,
+                    )
 
             rec = Receipt(
                 unit_id=unit_id,
@@ -310,7 +323,7 @@ def run_race(
                 ledger.record(rec)
             events.emit(
                 worker=wname, unit_id=unit_id, solver=spec.name, phase="done",
-                status=status, elapsed_s=rec.elapsed_s, detail=f"{lint.size_bytes} B",
+                status=status, elapsed_s=rec.elapsed_s, detail=submit_detail,
             )
             return rec
 
@@ -318,6 +331,7 @@ def run_race(
 
     try:
         while True:
+            registry.reload()
             board = fetch_board(board_source)
             claimed = fetch_claimed_units() if (skip_claimed and not (board_source and Path(board_source).is_file())) else set()
             with ledger_lock:

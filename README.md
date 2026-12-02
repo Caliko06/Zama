@@ -2,29 +2,28 @@
 
 **Open-source, model-agnostic Lean 4 theorem-proving harness for [pequalnp.com](https://pequalnp.com).**
 
-Reproducible formal verification, zero-token deterministic solvers, pluggable AI agents (`ollama`, `openai`, `claude`, `codex`), and a verifiable research ledger for collaborative mathematical discovery.
+Reproducible formal verification, zero-token deterministic solvers, zero-day wave autoprobing, pluggable AI agents (`ollama`, `openai`, `claude`, `codex`), and a verifiable research ledger for collaborative mathematical discovery.
 
 ---
 
-## What is Zama? (ELI5 + Engineer Hybrid)
+## What is Zama?
 
-Imagine thousands of people trying to solve a giant math puzzle (P vs NP) made of tiny Lean 4 theorems on [pequalnp.com](https://pequalnp.com). Every puzzle piece only counts if Lean 4's mathematical referee checks it and says "100% valid."
+[pequalnp.com](https://pequalnp.com) breaks P vs NP research into bite-sized Lean 4 theorems. Every proof only counts when Lean 4's kernel independently verifies it.
 
-Today, most automated setups are fragile personal scripts tied to one laptop, one paid AI model, and throwaway logs, so researchers end up repeating the same dead ends.
+**Zama turns that into a clean, reproducible workbench anyone can run in 3 minutes:**
 
-**Zama turns that into a clean, shared workbench anyone can run in 3 minutes:**
-
-1. **Fast math tools first (0 tokens):** Before calling any AI, Zama checks if a deterministic C++/Python solver in `solvers/` already knows how to crack that theorem family.
-2. **Any AI model second (no lock-in):** Only when a theorem is new or stuck does Zama call your chosen provider (local Ollama, OpenAI-compatible API, Claude CLI, or Codex CLI) to explore and distill a new solver.
-3. **One official referee:** Zama never duplicates upstream checks. It delegates directly to `pequalnp`'s official `tools/pnp.sh` and Lean 4 toolchain (`CONTRIBUTING.md` rules enforced locally before Lean even starts).
-4. **Shared memory of wins *and* dead ends:** Every attempt—whether a verified proof or a failed hypothesis—is hashed (SHA-256) into a local SQLite ledger and exported as portable JSONL so other researchers don't waste compute repeating failed ideas.
+1. **Fast math tools first (0 tokens):** Before calling any AI, Zama checks if a deterministic C++20/Python solver in `solvers/` already cracks that theorem family.
+2. **Zero-day wave autoprobe:** When a new wave drops on the board, `./zama autoprobe` tests existing solvers in isolated directories, verifies exact statement predicates (`ReadsBack`, `Fin`, `notCount`, `Monotone2`, `FanInTwo`), imports, pre-lint, and Lean 4, then hot-registers winning patterns into `runs/auto_waves.json` with zero restarts.
+3. **Any AI model second (no lock-in):** Only when a theorem family is genuinely new or stuck does Zama call your chosen provider (local Ollama, OpenAI-compatible API, Claude CLI, or Codex CLI) to explore or distill a new solver plugin.
+4. **One official referee:** Zama delegates directly to `pequalnp`'s official `tools/pnp.sh` and Lean 4 toolchain, enforcing `CONTRIBUTING.md` rules locally before Lean even starts.
+5. **Shared memory of wins *and* dead ends:** Every attempt—verified proof or failed hypothesis—is hashed (SHA-256) into a local SQLite ledger and exported as portable JSONL so researchers don't waste compute repeating dead ends.
 
 ---
 
 ## Why Zama?
 
-- **Portable & dependency-free:** Python 3 standard library only. Works on macOS and Linux with zero cloud lock-in.
-- **Upstream-native:** Wraps `<PNP_REPO>/tools/pnp.sh` (`setup`, `next`, `check`, `submit`, `release`) instead of reinventing infrastructure.
+- **Portable & dependency-free:** Python 3.10+ standard library only + C++20 native solvers. Works on macOS and Linux with zero cloud lock-in.
+- **Upstream-native:** Wraps `<PNP_REPO>/tools/pnp.sh` (`setup`, `next`, `check`, `submit`, `release`) with bounded submit concurrency and automatic retry on transient GitHub push errors.
 - **Drop-in solver plugins:** Add a folder under `solvers/<name>/` with a `solver.json` manifest; Zama auto-discovers, builds, pre-lints, and verifies it.
 - **Verifiable collective intelligence:** Export `receipts.jsonl`, share it with peers, and import theirs with automatic deduplication by statement + proof hash.
 
@@ -37,48 +36,48 @@ Today, most automated setups are fragile personal scripts tied to one laptop, on
    git clone https://github.com/<you>/pequalnp ../pequalnp
    (cd ../pequalnp && tools/pnp.sh setup)
    ```
-2. **Initialize Zama and verify your environment:**
+2. **Initialize Zama, compile native solvers, and verify your environment:**
    ```bash
-   ./zama init
-   # edit .env to set PNP_REPO and PNP_HANDLE
-   ./zama doctor
+   make init          # creates .env from .env.example — edit PNP_REPO and PNP_HANDLE
+   make build         # compiles C++20 solvers (foud6, sixl, onerow, onerowl)
+   make test          # runs the full unit & integration test suite
+   make doctor        # verifies python3, c++, lake, gh, upstream repo, and solvers
    ```
-3. **Build native solvers and list registered families:**
+3. **Run a local reproducible Lean 4 check on the included fixture (no desk lease needed):**
    ```bash
-   ./zama solvers --build
-   ./zama solvers
+   make verify-fixture
    ```
-4. **Run a local reproducible Lean 4 check on the included fixture (no desk lease needed):**
+4. **Launch the full Shipping stack in 1 command (parallel race + zero-day autoprobe + auto-distiller + watchdog/Lean guard + live TUI):**
    ```bash
-   ./zama run --row tests/fixtures/sample_notcover6.json
-   ```
-5. **Launch the full Shipping stack in 1 command (parallel race + auto-distiller + watchdog/Lean guard + live TUI):**
-   ```bash
-   ./zama ship                  # or `./zama shipping` (dry-run by default)
+   ./zama ship                  # dry-run by default (no PR submission)
    ./zama ship --submit         # full autonomous mode with PR submission
+   ./zama ship --submit --detach
    ```
-6. **Or run individual subsystems separately:**
+5. **Or run individual subsystems separately:**
    ```bash
-   ./zama race --workers 6 --lean-slots 3 --once   # parallel board race (skips claimed PRs)
-   ./zama distill --once                           # detect unknown families & synthesize Lean-verified solvers
+   ./zama race --workers 6 --lean-slots 3 --submit-slots 1 --once
+   ./zama autoprobe --once                         # probe uncovered waves with existing solvers
+   ./zama distill --once                           # synthesize Lean-verified solvers for novel families
    ./zama watch --guard-only --dry-run             # watchdog + Lean RSS/timeout guard
-   ./zama ui                                       # live curses TUI dashboard
+   ./zama ui                                       # live curses TUI dashboard (150s active-row TTL)
    ./zama run --once                               # single sequential tools/pnp.sh next cycle
    ```
-7. **Inspect or share your verifiable research ledger:**
+6. **Inspect or share your verifiable research ledger:**
    ```bash
    ./zama ledger
    ./zama export receipts.jsonl
    ./zama import peer_receipts.jsonl
    ```
 
-### Included Deterministic Solvers (10 families)
+---
+
+## Included Deterministic Solvers (10 plugins)
 
 | Solver | Type | Target family |
 |---|---|---|
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
-| `foud6` | C++20 + Lean | 6x6 circuits with at most 1 NOT gate (compact bitLane DAG) |
+| `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via compact bitLane DAG |
 | `sixl` | C++20 + Lean | 6x6 monotone one-active-row-and-column (LiveL+gkey DAG) |
 | `onerow` | C++20 + Lean | 5x5 one-active-row-and-column exact circuit size |
 | `onerowl` | C++20 + Lean | 5x5 one-active-row-and-column LiveL+gkey (k=2..12) |
@@ -92,45 +91,26 @@ Today, most automated setups are fragile personal scripts tied to one laptop, on
 ## Architecture
 
 ```text
-pequalnp.com (tools/pnp.sh)
+pequalnp.com (tools/pnp.sh + /desk/board)
         │
+        ├──▶ Autoprobe (zero-day wave hunter) ──▶ runs/auto_waves.json (hot-reloaded)
         ▼
   ┌───────────┐    match?    ┌──────────────────────────────┐
   │   Zama    │ ─── yes ───▶ │ Deterministic Solvers (0 tok)│
-  │  Runner   │              │  solvers/notcover6, foud6... │
+  │Race/Runner│              │  solvers/notcover6, foud6... │
   └───────────┘              └──────────────┬───────────────┘
         │ no / fail                         │
         ▼                                   ▼
   ┌─────────────────────────┐      ┌────────────────────────┐
-  │ Model-Agnostic Adapters │ ───▶ │ Pre-Lint + Lean 4 Check│
-  │ ollama · openai · cli   │      └───────────┬────────────┘
-  └─────────────────────────┘                  │
+  │ Model-Agnostic Adapters │ ───▶ │ Statement + Pre-Lint + │
+  │ ollama · openai · cli   │      │    Lean 4 Verification │
+  └─────────────────────────┘      └───────────┬────────────┘
                                                ▼
                                    ┌────────────────────────┐
-                                   │  SQLite + JSONL Ledger │
-                                   │ (proofs & dead ends)   │
+                                   │ Bounded Submit + Retry │
+                                   │ SQLite + JSONL Ledger  │
                                    └────────────────────────┘
 ```
-
----
-
-## Adding a Deterministic Solver
-
-Create `solvers/<name>/solver.json`:
-
-```json
-{
-  "name": "my_solver",
-  "family": "example-family",
-  "description": "Deterministic solver for example-family",
-  "match_regex": "Lean pattern matching the target statement",
-  "build": ["c++", "-O3", "-std=c++20", "solver.cpp", "-o", "solver"],
-  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
-  "timeout_s": 60
-}
-```
-
-**Contract:** write one `.lean` file into `{out_dir}` and print `OK <path>` to stdout (or exit non-zero with a short reason on stderr).
 
 ---
 
@@ -145,19 +125,15 @@ Configure `ZAMA_AI_PROVIDERS` in `.env` in priority order (leave empty for 100% 
 
 ---
 
-## Independent Verification & Tests
+## Contributing & Independent Verification
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the solver plugin contract, Lean 4 compliance rules, and PR checklist.
 
 ```bash
-python3 -m unittest discover -s tests -v
+make build && make test
 ./zama verify <unit_id> <path/to/proof.lean> --standalone
 ```
-
----
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-*Keywords: Lean 4, formal verification, automated theorem proving, P vs NP, pequalnp, open-source math research, model-agnostic AI agents, reproducible science, deterministic solvers.*

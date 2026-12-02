@@ -12,7 +12,14 @@ from .ledger import Ledger
 from .registry import SolverRegistry
 
 
-def _read_recent_events(events_path: Path, limit: int = 20) -> list[dict[str, Any]]:
+ACTIVE_TTL_SECS = 150.0  # Auto-expire stale in-flight rows after 2m30s
+TERMINAL_STATUSES = frozenset({
+    "verified", "submitted", "lean_fail", "lint_fail", "solver_fail",
+    "submit_fail", "hypothesis_failed", "registered", "killed", "would_kill",
+})
+
+
+def _read_recent_events(events_path: Path, limit: int = 80) -> list[dict[str, Any]]:
     if not events_path.is_file():
         return []
     lines = events_path.read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -22,7 +29,28 @@ def _read_recent_events(events_path: Path, limit: int = 20) -> list[dict[str, An
             out.append(json.loads(line))
         except json.JSONDecodeError:
             continue
-    return list(reversed(out))
+    return out
+
+
+def extract_active_units(events: list[dict[str, Any]], now: float | None = None, ttl_s: float = ACTIVE_TTL_SECS) -> list[dict[str, Any]]:
+    """Return currently active (non-terminal) units, auto-expiring stale rows older than ttl_s."""
+    now_ts = time.time() if now is None else now
+    latest: dict[str, dict[str, Any]] = {}
+    for ev in events:
+        uid = str(ev.get("unit_id") or "")
+        if not uid:
+            continue
+        latest[uid] = ev
+    active: list[dict[str, Any]] = []
+    for ev in latest.values():
+        if str(ev.get("status", "")) in TERMINAL_STATUSES:
+            continue
+        epoch = float(ev.get("epoch") or 0.0)
+        if epoch > 0 and (now_ts - epoch) > ttl_s:
+            continue
+        active.append(ev)
+    active.sort(key=lambda e: float(e.get("epoch") or 0.0), reverse=True)
+    return active
 
 
 def _throughput_last_hour(ledger: Ledger) -> tuple[int, int]:
@@ -56,7 +84,9 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         recent_receipts = ledger.recent(8)
     finally:
         ledger.close()
-    events = _read_recent_events(cfg.runs_dir / "events.jsonl", limit=18)
+    raw_events = _read_recent_events(cfg.runs_dir / "events.jsonl", limit=120)
+    active_units = extract_active_units(raw_events)
+    events = list(reversed(raw_events))[:18]
     pids = _read_pids(cfg.runs_dir / "pids.json")
     return {
         "time": time.strftime("%H:%M:%S"),
@@ -64,6 +94,7 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         "verified_hr": v_hr,
         "submitted_hr": s_hr,
         "summary": summary,
+        "active": active_units,
         "events": events,
         "recent_receipts": recent_receipts,
         "pids": pids,
@@ -79,7 +110,7 @@ def render_snapshot_text(cfg: Config) -> str:
         f"{k}:{'UP' if v.get('pid') else 'DOWN'}" for k, v in snap["pids"].items()
     ) or "manual"
     lines = [
-        f"ZAMA LIVE  [{snap['time']}]  solvers={snap['solvers']}  verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}  [{daemons}]",
+        f"ZAMA LIVE  [{snap['time']}]  solvers={snap['solvers']}  active={len(snap['active'])}  verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}  [{daemons}]",
         "-" * 78,
         (
             f"VERIFIED: {by_st.get('verified', 0):<5d} "
@@ -159,7 +190,7 @@ def run_tui(cfg: Config, refresh_s: float = 1.0) -> int:
                         col = curses.color_pair(1) | curses.A_BOLD
                     elif st in ("lint_fail", "solver_fail"):
                         col = curses.color_pair(3)
-                    elif st in ("lean_fail", "hypothesis_failed"):
+                    elif st in ("lean_fail", "submit_fail", "hypothesis_failed"):
                         col = curses.color_pair(4)
                     line = (
                         f" {ev.get('ts',''):8s}  {ev.get('worker',''):3s}  {ev.get('unit_id',''):16s}  "

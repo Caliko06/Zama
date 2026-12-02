@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from zama_core.autoprobe import run_autoprobe
 from zama_core.config import load_config
 from zama_core.distill import run_distill_scan
 from zama_core.ledger import Ledger
@@ -62,9 +63,12 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
 def cmd_solvers(args: argparse.Namespace) -> int:
     registry = SolverRegistry(ROOT / "solvers")
     if args.build:
+        failed = 0
         for name, ok, msg in registry.build_all():
+            if not ok:
+                failed += 1
             print(f"[{'OK  ' if ok else 'FAIL'}] {name:12s} {msg}")
-        return 0
+        return 1 if failed else 0
     for s in registry.solvers:
         print(f"- {s.name:12s} family={s.family:18s} timeout={s.timeout_s}s  {s.description}")
     return 0
@@ -158,6 +162,7 @@ def cmd_race(args: argparse.Namespace) -> int:
         cfg,
         workers=args.workers,
         lean_slots=args.lean_slots,
+        submit_slots=args.submit_slots,
         submit=args.submit,
         standalone_lean=args.standalone,
         once=args.once,
@@ -165,6 +170,17 @@ def cmd_race(args: argparse.Namespace) -> int:
         board_source=args.board,
         skip_claimed=not args.include_claimed,
         max_units=args.max_units,
+    )
+
+
+def cmd_autoprobe(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    return run_autoprobe(
+        cfg,
+        board_source=args.board,
+        min_open=args.min_open,
+        once=args.once,
+        poll_s=args.poll,
     )
 
 
@@ -199,7 +215,9 @@ def cmd_watch(args: argparse.Namespace) -> int:
         cfg,
         workers=args.workers,
         lean_slots=args.lean_slots,
+        submit_slots=args.submit_slots,
         submit=args.submit,
+        enable_autoprobe=not args.no_autoprobe,
         enable_distill=not args.no_distill,
         max_rss_mb=args.max_rss_mb,
         max_lean_secs=args.max_lean_secs,
@@ -208,7 +226,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
 
 def cmd_ship(args: argparse.Namespace) -> int:
-    """One-command Shipping experience: supervised race + distill + Lean guard + live TUI."""
+    """One-command Shipping experience: supervised race + autoprobe + distill + Lean guard + live TUI."""
     import threading
 
     cfg = load_config(ROOT)
@@ -216,7 +234,9 @@ def cmd_ship(args: argparse.Namespace) -> int:
         cfg,
         workers=args.workers,
         lean_slots=args.lean_slots,
+        submit_slots=args.submit_slots,
         submit=args.submit,
+        enable_autoprobe=not args.no_autoprobe,
         enable_distill=not args.no_distill,
         max_rss_mb=args.max_rss_mb,
         max_lean_secs=args.max_lean_secs,
@@ -284,6 +304,7 @@ def main() -> int:
     rcp = sub.add_parser("race", help="Parallel board scanner + claimed-PR filter + multi-worker solver/Lean pool")
     rcp.add_argument("--workers", type=int, default=0, help="Concurrent solver workers (default: min(cpu, 8))")
     rcp.add_argument("--lean-slots", type=int, default=0, help="Concurrent Lean check slots (default: min(workers, 4))")
+    rcp.add_argument("--submit-slots", type=int, default=1, help="Concurrent PR submit slots (default: 1 for local clone safety)")
     rcp.add_argument("--submit", action="store_true", help="Submit verified proofs via tools/pnp.sh submit")
     rcp.add_argument("--standalone", action="store_true", help="Check proofs with 'lake env lean' without desk lease")
     rcp.add_argument("--once", action="store_true", help="Scan board once and exit")
@@ -292,6 +313,13 @@ def main() -> int:
     rcp.add_argument("--include-claimed", action="store_true", help="Do not skip units with open rival PRs")
     rcp.add_argument("--max-units", type=int, default=0, help="Cap units processed per board pass (0 = unlimited)")
     rcp.set_defaults(func=cmd_race)
+
+    ap = sub.add_parser("autoprobe", help="Zero-day wave hunter: probe existing solvers on uncovered waves & hot-register")
+    ap.add_argument("--board", help="Local JSON board file or custom board URL")
+    ap.add_argument("--min-open", type=int, default=2, help="Minimum open units to probe an uncovered wave")
+    ap.add_argument("--once", action="store_true", help="Run one probe pass and exit")
+    ap.add_argument("--poll", type=int, default=10, help="Board poll interval in seconds")
+    ap.set_defaults(func=cmd_autoprobe)
 
     uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")
@@ -307,10 +335,12 @@ def main() -> int:
     dp.add_argument("--ref-lean", help="Optional local reference .lean proof file")
     dp.set_defaults(func=cmd_distill)
 
-    wp = sub.add_parser("watch", help="Supervisor watchdog (keeps race + distill alive + Lean RSS/time guard)")
+    wp = sub.add_parser("watch", help="Supervisor watchdog (keeps race + autoprobe + distill alive + Lean RSS/time guard)")
     wp.add_argument("--workers", type=int, default=4)
     wp.add_argument("--lean-slots", type=int, default=2)
+    wp.add_argument("--submit-slots", type=int, default=1)
     wp.add_argument("--submit", action="store_true")
+    wp.add_argument("--no-autoprobe", action="store_true")
     wp.add_argument("--no-distill", action="store_true")
     wp.add_argument("--max-rss-mb", type=int, default=8192)
     wp.add_argument("--max-lean-secs", type=int, default=300)
@@ -319,10 +349,12 @@ def main() -> int:
     wp.add_argument("--dry-run", action="store_true", help="With --guard-only, report without killing")
     wp.set_defaults(func=cmd_watch)
 
-    shp = sub.add_parser("ship", aliases=["shipping"], help="Full Shipping mode: race + distill + watchdog + live TUI in 1 command")
+    shp = sub.add_parser("ship", aliases=["shipping"], help="Full Shipping mode: race + autoprobe + distill + watchdog + live TUI in 1 command")
     shp.add_argument("--workers", type=int, default=4)
     shp.add_argument("--lean-slots", type=int, default=2)
+    shp.add_argument("--submit-slots", type=int, default=1)
     shp.add_argument("--submit", action="store_true")
+    shp.add_argument("--no-autoprobe", action="store_true")
     shp.add_argument("--no-distill", action="store_true")
     shp.add_argument("--max-rss-mb", type=int, default=8192)
     shp.add_argument("--max-lean-secs", type=int, default=300)

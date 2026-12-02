@@ -1,0 +1,240 @@
+"""Zero-day wave autoprobe: detects uncovered board waves, probes existing solvers
+in isolated directories, verifies exact statement/import/Lean compatibility, and
+hot-registers winning wave patterns into `runs/auto_waves.json` for `SolverRegistry`.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+from .config import Config
+from .distill import family_signature, find_unknown_families
+from .race import EventLog, fetch_board, fetch_unit_detail
+from .registry import SolverRegistry, SolverSpec, row_statement_text, row_unit_id
+from .upstream import UpstreamBridge, prelint_lean
+
+
+def wave_hash(sig: str) -> str:
+    return hashlib.sha1(sig.encode("utf-8")).hexdigest()[:10]
+
+
+def title_to_regex(sample_title: str) -> str:
+    parts = re.split(r"(\d+)", sample_title.strip())
+    rx = "^" + "".join(r"\d+" if p.isdigit() else re.escape(p) for p in parts)
+    return rx[:260]
+
+
+def check_imports_ok(lean_path: Path, row: dict[str, Any]) -> tuple[bool, str]:
+    """Ensure every `import PEqualNP.*` in `lean_path` is permitted by the row's statement/template."""
+    inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else row
+    blob = "\n".join(str(inner.get(k) or "") for k in ("template", "statement", "prompt", "imports"))
+    allowed = set(re.findall(r"PEqualNP(?:\.[A-Za-z0-9_]+)+", blob))
+    allowed.add("PEqualNP.Defs")
+    for lineno, line in enumerate(lean_path.read_text(encoding="utf-8").splitlines(), 1):
+        m = re.match(r"^\s*import\s+(PEqualNP\S*)", line)
+        if m:
+            mod = m.group(1)
+            if mod not in allowed and not any(a.startswith(mod + ".") for a in allowed):
+                return False, f"L{lineno}: disallowed import {mod}"
+    return True, "ok"
+
+
+def check_statement_match(lean_path: Path, row: dict[str, Any], k: int = 0) -> tuple[bool, str]:
+    """Verify the generated .lean proves the row's exact predicates and arity parameters (<10 ms)."""
+    inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else row
+    stmt = str(inner.get("statement") or inner.get("template") or "").strip()
+    if not stmt:
+        return True, "no_statement_field"
+
+    expected = stmt.replace("@@VALUE@@", str(k))
+
+    def _norm(s: str) -> str:
+        s = re.sub(r"\(i\s*:\s*Fin\s+6\)\s*\(j\s*:\s*Fin\s+6\)", "(i j : Fin 6)", s)
+        return re.sub(r"\s+", " ", s).strip()
+
+    lean_norm = _norm(lean_path.read_text(encoding="utf-8"))
+    exp_norm = _norm(expected)
+    thm_tail = lean_norm.split("theorem PEqualNP.Outside.")[-1]
+
+    for pred in ("Monotone2", "FanInTwo", "ReadsBack", "notCount", "Represents"):
+        in_exp = pred in exp_norm
+        in_lean = pred in thm_tail
+        if in_exp != in_lean:
+            return False, f"statement predicate mismatch: {pred} (expected={in_exp}, got={in_lean})"
+
+    for pat, label in (
+        (r"ReadsBack\s+\d+", "ReadsBack N"),
+        (r"Fin\s+\d+", "Fin N"),
+        (r"notCount\s+C\s*≤\s*\d+", "notCount bound"),
+    ):
+        exp_m = set(re.findall(pat, exp_norm))
+        lean_m = set(re.findall(pat, thm_tail))
+        if exp_m != lean_m:
+            return False, f"statement param mismatch ({label}): expected={sorted(exp_m)}, got={sorted(lean_m)}"
+
+    return True, "ok"
+
+
+def _load_auto_waves(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_auto_waves(path: Path, entries: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _rank_candidate_solvers(specs: list[SolverSpec], row: dict[str, Any], limit: int = 4) -> list[SolverSpec]:
+    hay = (row_statement_text(row) + " " + str(row.get("title") or "")).lower()
+    scored: list[tuple[int, SolverSpec]] = []
+    for s in specs:
+        tokens = set(re.findall(r"[a-z0-9]{3,}", f"{s.name} {s.family} {s.description}".lower()))
+        hits = sum(1 for tok in tokens if tok in hay)
+        if hits > 0:
+            scored.append((hits, s))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [s for _, s in scored[:limit]] or specs[:limit]
+
+
+def probe_wave(
+    cfg: Config,
+    registry: SolverRegistry,
+    bridge: UpstreamBridge,
+    sig: str,
+    rows: list[dict[str, Any]],
+    *,
+    events: EventLog | None = None,
+    verify_lean: bool = True,
+) -> tuple[bool, str]:
+    """Probe candidate solvers on the easiest sample row of an uncovered wave."""
+    # Pick easiest sample (lowest value_max if present)
+    sample = min(rows, key=lambda r: int(r.get("value_max") or r.get("vmax") or 999))
+    unit_id = row_unit_id(sample)
+    if "statement" not in sample and "template" not in sample and "gaps" not in sample:
+        hydrated = fetch_unit_detail(unit_id)
+        if hydrated:
+            sample = hydrated
+
+    wh = wave_hash(sig)
+    candidates = _rank_candidate_solvers(registry.solvers, sample)
+    if not candidates:
+        return False, "no candidate solvers"
+
+    with tempfile.TemporaryDirectory(prefix=f"zama_probe_{wh}_") as td:
+        tdp = Path(td)
+        row_file = tdp / f"{unit_id}.row.json"
+        row_file.write_text(json.dumps(sample, indent=2), encoding="utf-8")
+
+        # Run candidate solvers in parallel, each in its own isolated output dir
+        results = []
+        with ThreadPoolExecutor(max_workers=min(len(candidates), 4)) as pool:
+            futs = {
+                pool.submit(registry.run, spec, row_file, tdp / spec.name): spec
+                for spec in candidates
+            }
+            for fut in as_completed(futs):
+                spec = futs[fut]
+                try:
+                    res = fut.result()
+                except Exception as exc:
+                    continue
+                if res.ok and res.lean_path is not None:
+                    results.append((spec, res))
+
+        for spec, sres in results:
+            assert sres.lean_path is not None
+            k_m = re.search(r"\bk=(\d+)", sres.stdout)
+            k_val = int(k_m.group(1)) if k_m else 0
+
+            ok_st, st_msg = check_statement_match(sres.lean_path, sample, k=k_val)
+            if not ok_st:
+                continue
+
+            lint = prelint_lean(sres.lean_path)
+            if not lint.ok:
+                continue
+
+            ok_imp, _imp_msg = check_imports_ok(sres.lean_path, sample)
+            if not ok_imp:
+                continue
+
+            if verify_lean:
+                chk = bridge.check_standalone_lean(sres.lean_path)
+                if chk.rc != 0:
+                    continue
+
+            # Verified winner: hot-register wave pattern into runs/auto_waves.json
+            auto_path = cfg.runs_dir / "auto_waves.json"
+            entries = _load_auto_waves(auto_path)
+            sample_title = str(sample.get("title") or sig)
+            rx = title_to_regex(sample_title)
+            if not any(e.get("wave_hash") == wh for e in entries):
+                entries.append(
+                    {
+                        "wave_hash": wh,
+                        "signature": sig,
+                        "match_regex": rx,
+                        "solver": spec.name,
+                        "verified_unit": unit_id,
+                        "registered_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    }
+                )
+                _save_auto_waves(auto_path, entries)
+
+            if events is not None:
+                events.emit(
+                    worker="prb",
+                    unit_id=unit_id,
+                    solver=spec.name,
+                    phase="autoprobe",
+                    status="registered",
+                    elapsed_s=sres.elapsed_s,
+                    detail=f"wave={wh} ({len(rows)} open)",
+                )
+            return True, f"registered wave {wh} -> solver={spec.name} (verified on {unit_id})"
+
+    return False, f"no existing solver cracked wave {wh} ({len(rows)} open)"
+
+
+def run_autoprobe(
+    cfg: Config,
+    *,
+    board_source: str | None = None,
+    min_open: int = 2,
+    once: bool = True,
+    poll_s: int = 10,
+) -> int:
+    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+    events = EventLog(cfg.runs_dir / "events.jsonl")
+    seen: set[str] = set()
+
+    while True:
+        reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
+        board = fetch_board(board_source)
+        unknowns = find_unknown_families(reg, board, min_open=min_open)
+        print(f"[autoprobe] board={len(board)} uncovered_waves={len(unknowns)}")
+        for sig, rows in unknowns:
+            wh = wave_hash(sig)
+            if wh in seen:
+                continue
+            seen.add(wh)
+            ok, msg = probe_wave(cfg, reg, bridge, sig, rows, events=events, verify_lean=bridge.is_ready()[0])
+            print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
+        if once:
+            return 0
+        time.sleep(poll_s)

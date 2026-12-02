@@ -1,4 +1,4 @@
-"""Auto-distiller ("robatero"): detects unknown theorem families on the board,
+"""Auto-distiller: detects unknown theorem families on the board,
 fetches a merged public reference proof from open-goat/pequalnp-proofs,
 and uses configured model-agnostic AI providers to synthesize & Lean-verify
 a reusable deterministic solver plugin under solvers/<name>/.

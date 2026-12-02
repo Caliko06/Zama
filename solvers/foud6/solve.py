@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Generator for L-meta-6x6-1not (6x6 <= 1 NOT) using rectangular-submatrix bitLane DAG.
-Contract: python3 foud6gen.py <row.json> <out_dir>
-Prints:   OK <lean_path> k=<k>
+"""Deterministic solver for 6x6 circuits (<=1 NOT, <=2 NOT, or unrestricted NOT).
+
+Uses a rectangular-submatrix bitLane DAG (foud6 C++20 binary) paired with foud6_head.lean.
+Contract: python3 solve.py <row.json> <out_dir>
+Prints:   OK <lean_path> k=<k> dag=<n> nodes=<m>
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -13,14 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, "foud6")
 HEAD_PATH = os.path.join(HERE, "foud6_head.lean")
 
-CELL_FULL = (1 << 36) - 1
-INP_ALL = [
-    63, 4032, 258048, 16515072, 1056964608, 67645734912,
-    1090785345, 2181570690, 4363141380, 8726282760, 17452565520, 34905131040,
-]
 
-
-def extract_T_and_hint(raw_row: dict) -> tuple[str, int, int]:
+def extract_T_and_hint(raw_row: dict) -> tuple[str, int, int, int]:
     row = raw_row["gaps"][0] if isinstance(raw_row.get("gaps"), list) and raw_row["gaps"] else raw_row
     unit_id = row.get("id") or row.get("unit_id") or "L-meta-0"
     blob = "\n".join(str(row.get(k) or "") for k in ("template", "statement", "title", "prompt"))
@@ -31,11 +29,27 @@ def extract_T_and_hint(raw_row: dict) -> tuple[str, int, int]:
         raise ValueError("Could not extract 36-bit table integer T from row")
     T = int(m.group(1))
     vmax = row.get("value_max") or row.get("vmax") or row.get("k_ub") or 16
-    return unit_id, T, int(vmax)
+    m_not = re.search(r"notCount\s+C\s*≤\s*(\d+)", blob)
+    if m_not:
+        max_not = int(m_not.group(1))
+    elif "at most two NOTs" in blob:
+        max_not = 2
+    elif "at most one NOT" in blob:
+        max_not = 1
+    else:
+        max_not = 0  # unrestricted NOTs (FanInTwo + ReadsBack 12)
+    return unit_id, T, int(vmax), max_not
 
 
-def build_node_lean(idx: int, T: int, M: int, K: int, lanes: list[tuple[int, int]],
-                    dag_masks: list[int], is_last: bool) -> str:
+def build_node_lean(
+    idx: int,
+    T: int,
+    M: int,
+    K: int,
+    lanes: list[tuple[int, int]],
+    dag_masks: list[int],
+    is_last: bool,
+) -> str:
     target = T & M
     ngoal = M ^ target
     pos = [b for b in range(36) if ((M >> b) & 1) and ((target >> b) & 1)]
@@ -68,8 +82,11 @@ def build_node_lean(idx: int, T: int, M: int, K: int, lanes: list[tuple[int, int
     )
 
 
-def emit_lean(uid: str, T: int, data: dict) -> str:
-    head = open(HEAD_PATH).read()
+def emit_lean(uid: str, T: int, data: dict, max_not: int = 1) -> str:
+    with open(HEAD_PATH, encoding="utf-8") as f:
+        head = f.read()
+    if max_not == 0:
+        head = head.replace("import PEqualNP.Defs.NotBracket\n", "")
     head = head.replace("__UID__", uid).replace("__T__", str(T))
 
     dag = data["dag"]
@@ -79,13 +96,18 @@ def emit_lean(uid: str, T: int, data: dict) -> str:
 
     parts = [head]
     for i, nd in enumerate(dag):
-        parts.append(build_node_lean(
-            i, T, int(nd["M"]), int(nd["K"]),
-            [(int(c), int(lb)) for c, lb in nd["lanes"]],
-            dag_masks, is_last=(i == len(dag) - 1)
-        ))
+        parts.append(
+            build_node_lean(
+                i,
+                T,
+                int(nd["M"]),
+                int(nd["K"]),
+                [(int(c), int(lb)) for c, lb in nd["lanes"]],
+                dag_masks,
+                is_last=(i == len(dag) - 1),
+            )
+        )
 
-    # refute_core + Wit + main theorem
     op_names = {0: "GateOp.and", 1: "GateOp.or", 2: "GateOp.not"}
     gate_lines = []
     for op, a, b in data["gates"]:
@@ -134,22 +156,27 @@ lemma legal : PEqualNP.MetaComplexity.FanInTwo wit := by
   simp [PEqualNP.MetaComplexity.FanInTwo, wit]
 
 lemma earlier : PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 wit := by decide
-
-lemma oneNot : PEqualNP.NotBracket.notCount wit ≤ 1 := by decide
-
+"""
+    if max_not > 0:
+        tail += f"""
+lemma oneNot : PEqualNP.NotBracket.notCount wit ≤ {max_not} := by decide
+"""
+    tail += f"""
 end Wit
 end PEqualNP.Outside.{uid}_aux
-
+"""
+    if max_not > 0:
+        tail += f"""
 theorem PEqualNP.Outside.{uid} : (∃ C : PEqualNP.CircuitLowerBounds.Circuit,
   PEqualNP.MetaComplexity.FanInTwo C ∧
   PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C ∧
-  PEqualNP.NotBracket.notCount C ≤ 1 ∧
+  PEqualNP.NotBracket.notCount C ≤ {max_not} ∧
   C.size ≤ {k} ∧
   PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit {T} (6 * i.val + j.val)) C) ∧
 (∀ C : PEqualNP.CircuitLowerBounds.Circuit,
   PEqualNP.MetaComplexity.FanInTwo C →
   PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C →
-  PEqualNP.NotBracket.notCount C ≤ 1 →
+  PEqualNP.NotBracket.notCount C ≤ {max_not} →
   PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit {T} (6 * i.val + j.val)) C →
   {k} ≤ C.size) := by
   refine ⟨⟨PEqualNP.Outside.{uid}_aux.wit, PEqualNP.Outside.{uid}_aux.legal, PEqualNP.Outside.{uid}_aux.earlier, PEqualNP.Outside.{uid}_aux.oneNot, by decide, by decide +kernel⟩, ?_⟩
@@ -159,23 +186,45 @@ theorem PEqualNP.Outside.{uid} : (∃ C : PEqualNP.CircuitLowerBounds.Circuit,
     (fun g hg => ⟨(hf g hg).1, (hf g hg).2⟩)
     (by omega) hr
 """
+    else:
+        tail += f"""
+theorem PEqualNP.Outside.{uid} : (∃ C : PEqualNP.CircuitLowerBounds.Circuit,
+  PEqualNP.MetaComplexity.FanInTwo C ∧
+  PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C ∧
+  C.size ≤ {k} ∧
+  PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit {T} (6 * i.val + j.val)) C) ∧
+(∀ C : PEqualNP.CircuitLowerBounds.Circuit,
+  PEqualNP.MetaComplexity.FanInTwo C →
+  PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C →
+  PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit {T} (6 * i.val + j.val)) C →
+  {k} ≤ C.size) := by
+  refine ⟨⟨PEqualNP.Outside.{uid}_aux.wit, PEqualNP.Outside.{uid}_aux.legal, PEqualNP.Outside.{uid}_aux.earlier, by decide, by decide +kernel⟩, ?_⟩
+  intro C hf _ hr
+  by_contra hlt
+  exact PEqualNP.Outside.{uid}_aux.refute_core C
+    (fun g hg => ⟨(hf g hg).1, (hf g hg).2⟩)
+    (by omega) hr
+"""
     parts.append(tail)
     return "\n".join(parts)
 
 
-def main():
+def main() -> None:
     if len(sys.argv) < 3:
-        print("usage: foud6gen.py <row.json> <out_dir>", file=sys.stderr)
+        print("usage: solve.py <row.json> <out_dir>", file=sys.stderr)
         sys.exit(2)
-    row = json.load(open(sys.argv[1]))
+    with open(sys.argv[1], encoding="utf-8") as f:
+        row = json.load(f)
     out_dir = sys.argv[2]
     os.makedirs(out_dir, exist_ok=True)
     budget = os.environ.get("FOUD6_BUDGET", "25")
 
-    unit_id, T, k_hint = extract_T_and_hint(row)
+    unit_id, T, k_hint, max_not = extract_T_and_hint(row)
     proc = subprocess.run(
-        [BIN, str(T), str(k_hint), str(budget)],
-        capture_output=True, text=True, timeout=int(float(budget)) + 15
+        [BIN, str(T), str(k_hint), str(budget), str(max_not)],
+        capture_output=True,
+        text=True,
+        timeout=int(float(budget)) + 15,
     )
     if proc.returncode != 0:
         print(proc.stderr.strip(), file=sys.stderr)
@@ -194,8 +243,8 @@ def main():
     k = int(data["k"])
     uid = f"V_{num}__k{k}"
     out_path = os.path.join(out_dir, f"{uid}.lean")
-    lean_src = emit_lean(uid, T, data)
-    with open(out_path, "w") as f:
+    lean_src = emit_lean(uid, T, data, max_not=max_not)
+    with open(out_path, "w", encoding="utf-8") as f:
         f.write(lean_src)
     print(f"OK {out_path} k={k} dag={data['dag_len']} nodes={data['search_nodes']}")
 

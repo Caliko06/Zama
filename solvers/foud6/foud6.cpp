@@ -1,6 +1,7 @@
-// foud6.cpp — Rectangular-submatrix bitLane DAG solver for 6x6 <= 1 NOT
+// foud6.cpp — Rectangular-submatrix bitLane DAG solver for 6x6 (<= max_not NOTs)
 // Exact bit-for-bit mirror of foud6_head.lean (noptF / SubRefute / checkNode).
-// Usage: ./foud6 <T_u64> [k_ub_hint] [time_budget_sec]
+// Usage: ./foud6 <T_u64> [k_ub_hint] [time_budget_sec] [max_not]
+//   max_not: max NOT gates in witness (default 1; 0 or >=99 = unlimited).
 // Outputs JSON to stdout with witness + minimal ancestor DAG of submatrices.
 
 #include <algorithm>
@@ -134,47 +135,85 @@ static WitResult prune_ckt(const std::vector<Gate>& gs, int out_wire) {
     return res;
 }
 
-static WitResult find_witness_cgp(uint64_t T, int max_k, int stop_at, double tlim) {
+static WitResult find_witness_cgp(uint64_t T, int max_k, int stop_at, double tlim, int max_not = 1) {
     WitResult best;
     auto t0 = Clock::now();
     std::mt19937_64 rng((uint64_t)std::chrono::high_resolution_clock::now().time_since_epoch().count() ^
                         (T * 0x9e3779b97f4a7c15ULL));
     int best_sz = max_k + 1;
     auto elapsed = [&]() { return std::chrono::duration<double>(Clock::now() - t0).count(); };
+    bool unlimited = (max_not >= 99);
 
     for (int trial = 0; elapsed() < tlim; ++trial) {
         if (stop_at > 0 && best_sz <= stop_at) break;
         int cur_max = std::min(max_k, best_sz - 1);
         if (cur_max < 1) break;
         int L = cur_max + 10;
-        bool allow_not = (trial % 5 != 0);
-        int not_pos = allow_not ? (int)(rng() % std::min(L, cur_max + 3)) : -1;
+
+        // Cycle NOT budgets so 1-NOT/2-NOT solutions are found fast without losing unlimited coverage
+        bool free_ops = false;
+        int trial_max_not = max_not;
+        if (unlimited) {
+            int mode = trial % 6;
+            if (mode <= 2) trial_max_not = 1;
+            else if (mode <= 4) trial_max_not = 2;
+            else { free_ops = true; trial_max_not = 99; }
+        }
 
         std::vector<Gate> gs(L);
-        for (int i = 0; i < L; ++i) {
-            int lim = 12 + i;
-            if (i == not_pos) {
-                gs[i] = {2, (int)(rng() % lim), 0};
+        std::vector<uint8_t> is_not(L, 0);
+        if (free_ops) {
+            for (int i = 0; i < L; ++i) {
+                int lim = 12 + i;
+                int op_r = (int)(rng() % 6);
+                if (op_r == 0) {
+                    gs[i] = {2, (int)(rng() % lim), 0};
+                } else {
+                    int a = (int)(rng() % lim), b = (int)(rng() % lim);
+                    if (a == b) b = (a + 1) % lim;
+                    gs[i] = {op_r & 1, a, b};
+                }
+            }
+        } else {
+            int n_nots = 0;
+            if (trial_max_not == 1) {
+                n_nots = (trial % 5 != 0) ? 1 : 0;
             } else {
-                int a = (int)(rng() % lim), b = (int)(rng() % lim);
-                if (a == b) b = (a + 1) % lim;
-                gs[i] = {(int)(rng() & 1), a, b};
+                int r = trial % 6;
+                n_nots = (r == 0) ? 0 : (r == 1) ? 1 : trial_max_not;
+            }
+            int span = std::min(L, cur_max + 3);
+            if (n_nots > span) n_nots = span;
+            for (int k = 0; k < n_nots; ++k) {
+                int p = (int)(rng() % span);
+                while (is_not[p]) p = (p + 1) % span;
+                is_not[p] = 1;
+            }
+            for (int i = 0; i < L; ++i) {
+                int lim = 12 + i;
+                if (is_not[i]) {
+                    gs[i] = {2, (int)(rng() % lim), 0};
+                } else {
+                    int a = (int)(rng() % lim), b = (int)(rng() % lim);
+                    if (a == b) b = (a + 1) % lim;
+                    gs[i] = {(int)(rng() & 1), a, b};
+                }
             }
         }
         auto eval_best = [&](int& best_node, bool& need_not) -> int {
             uint64_t v[128];
             for (int i = 0; i < 12; ++i) v[i] = INP_ALL[i];
             int best_d = 37; best_node = 0; need_not = false;
-            bool has_not = false;
+            int nots_seen = 0;
             for (int i = 0; i < L; ++i) {
                 uint64_t x;
                 if (gs[i].op == 0) x = v[gs[i].a] & v[gs[i].b];
                 else if (gs[i].op == 1) x = v[gs[i].a] | v[gs[i].b];
-                else { x = CELL_FULL ^ v[gs[i].a]; has_not = true; }
+                else { x = CELL_FULL ^ v[gs[i].a]; ++nots_seen; }
                 v[12 + i] = x;
                 int d = __builtin_popcountll(x ^ T);
                 if (d < best_d) { best_d = d; best_node = 12 + i; need_not = false; }
-                if (!has_not) {
+                if (free_ops || nots_seen < trial_max_not) {
                     int dn = 36 - d;
                     if (dn < best_d) { best_d = dn; best_node = 12 + i; need_not = true; }
                 }
@@ -191,7 +230,7 @@ static WitResult find_witness_cgp(uint64_t T, int max_k, int stop_at, double tli
                 int ow = bnode;
                 if (nnot) { raw_g.push_back({2, bnode, 0}); ow = 12 + (int)raw_g.size() - 1; }
                 WitResult c = prune_ckt(raw_g, ow);
-                if (eval_ckt(c.gates, c.out_wire) == T && count_nots(c.gates) <= 1 && c.k < best_sz) {
+                if (eval_ckt(c.gates, c.out_wire) == T && count_nots(c.gates) <= max_not && c.k < best_sz) {
                     best_sz = c.k;
                     best = c;
                 }
@@ -199,9 +238,50 @@ static WitResult find_witness_cgp(uint64_t T, int max_k, int stop_at, double tli
             }
             int idx = (int)(rng() % L);
             Gate old = gs[idx];
+            int idx2 = -1;
+            Gate old2 = {0, 0, 0};
             int lim = 12 + idx;
-            if (idx == not_pos) {
-                gs[idx].a = (int)(rng() % lim);
+            if (free_ops) {
+                if (gs[idx].op == 2) {
+                    if (rng() & 1) {
+                        gs[idx].a = (int)(rng() % lim);
+                    } else {
+                        gs[idx].op = (int)(rng() & 1);
+                        gs[idx].b = (int)(rng() % lim);
+                        if (gs[idx].a == gs[idx].b) gs[idx].b = (gs[idx].a + 1) % lim;
+                    }
+                } else {
+                    int r = (int)(rng() % 10);
+                    if (r == 0) {
+                        gs[idx].op = 2;
+                        gs[idx].b = 0;
+                    } else if (r <= 3) {
+                        gs[idx].op ^= 1;
+                    } else if (r <= 6) {
+                        gs[idx].a = (int)(rng() % lim);
+                    } else {
+                        gs[idx].b = (int)(rng() % lim);
+                    }
+                    if (gs[idx].op != 2 && gs[idx].a == gs[idx].b) gs[idx].b = (gs[idx].a + 1) % lim;
+                }
+            } else if (is_not[idx]) {
+                if (trial_max_not >= 2 && (rng() % 8 == 0)) {
+                    int j = (int)(rng() % L);
+                    if (!is_not[j]) {
+                        idx2 = j;
+                        old2 = gs[j];
+                        is_not[idx] = 0;
+                        is_not[j] = 1;
+                        gs[idx].op = (int)(rng() & 1);
+                        gs[idx].b = (int)(rng() % lim);
+                        if (gs[idx].a == gs[idx].b) gs[idx].b = (gs[idx].a + 1) % lim;
+                        gs[j] = {2, (int)(rng() % (12 + j)), 0};
+                    } else {
+                        gs[idx].a = (int)(rng() % lim);
+                    }
+                } else {
+                    gs[idx].a = (int)(rng() % lim);
+                }
             } else {
                 int r = (int)(rng() % 3);
                 if (r == 0) gs[idx].op ^= 1;
@@ -216,6 +296,11 @@ static WitResult find_witness_cgp(uint64_t T, int max_k, int stop_at, double tli
                 bd = nd; bnode = nb; nnot = nn;
             } else {
                 gs[idx] = old;
+                if (idx2 >= 0) {
+                    gs[idx2] = old2;
+                    is_not[idx] = 1;
+                    is_not[idx2] = 0;
+                }
                 ++stag;
             }
         }
@@ -648,10 +733,10 @@ static bool check_subrefute(uint64_t T, uint64_t M, int K,
     return true;
 }
 
-// Exact <= 1 NOT witness extraction using noptF + proved submatrix lanes!
+// Exact <= max_not NOT witness extraction using noptF + proved submatrix lanes!
 static bool extract_witness_nopt(uint64_t T, int k,
                                  const std::vector<std::pair<uint64_t, int>>& lane_specs,
-                                 uint64_t max_nodes, WitResult& out_wit) {
+                                 uint64_t max_nodes, int max_not, WitResult& out_wit) {
     uint64_t M = CELL_FULL;
     uint64_t target = T & M;
     if (target == 0 || target == M) return false;
@@ -734,7 +819,7 @@ static bool extract_witness_nopt(uint64_t T, int k,
         if (cnt == k && !ctx.disjPair(root_ws, cnt)) continue;
 
         ctx.wit_steps.clear();
-        if (ctx.noptF(k, 0, pz, root_ws, cnt, 1)) {
+        if (ctx.noptF(k, 0, pz, root_ws, cnt, max_not)) {
             // Reconstruct circuit from wit_steps (stored in reverse)
             std::unordered_map<uint64_t, int> wire_of;
             for (int i = 0; i < 12; ++i) wire_of[INP_ALL[i]] = i;
@@ -763,7 +848,7 @@ static bool extract_witness_nopt(uint64_t T, int k,
             }
             if (ok && ow >= 0) {
                 WitResult c = prune_ckt(gs, ow);
-                if (eval_ckt(c.gates, c.out_wire) == target && count_nots(c.gates) <= 1 && c.k <= k) {
+                if (eval_ckt(c.gates, c.out_wire) == target && count_nots(c.gates) <= max_not && c.k <= k) {
                     out_wit = c;
                     return true;
                 }
@@ -776,12 +861,14 @@ static bool extract_witness_nopt(uint64_t T, int k,
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "Usage: %s <T_u64> [k_ub_hint] [time_budget_sec]\n", argv[0]);
+        std::fprintf(stderr, "Usage: %s <T_u64> [k_ub_hint] [time_budget_sec] [max_not]\n", argv[0]);
         return 2;
     }
     uint64_t T = std::strtoull(argv[1], nullptr, 10);
     int k_hint = (argc >= 3) ? std::atoi(argv[2]) : 16;
     double time_budget = (argc >= 4) ? std::atof(argv[3]) : 25.0;
+    int raw_max_not = (argc >= 5) ? std::atoi(argv[4]) : 1;
+    int max_not = (raw_max_not <= 0 || raw_max_not >= 99) ? 99 : raw_max_not;
     auto t_start = Clock::now();
 
     // 1. Run bottom-up DAG FIRST (no wasted CGP before knowing exact lower bound!)
@@ -962,17 +1049,35 @@ int main(int argc, char** argv) {
         }
 
         double t_w0 = std::chrono::duration<double>(Clock::now() - t_start).count();
-        std::fprintf(stderr, "[foud6] extracting exact <=1-NOT witness for k=%d with %zu lanes...\n",
-                     want_k, wlanes.size());
-        if (extract_witness_nopt(T, want_k, wlanes, 400000, wit)) {
+        std::fprintf(stderr, "[foud6] extracting exact <=%d-NOT witness for k=%d with %zu lanes...\n",
+                     max_not, want_k, wlanes.size());
+        bool got_wit = false;
+        std::vector<int> not_passes;
+        if (max_not <= 1) {
+            not_passes = {max_not};
+        } else if (max_not == 2) {
+            not_passes = {1, 2};
+        } else {
+            not_passes = {1, 2, max_not};
+        }
+        for (size_t pi = 0; pi < not_passes.size(); ++pi) {
+            if (std::chrono::duration<double>(Clock::now() - t_start).count() > time_budget - 1.0) break;
+            uint64_t p_nodes = (pi == 0) ? 400000ULL : 250000ULL;
+            if (extract_witness_nopt(T, want_k, wlanes, p_nodes, not_passes[pi], wit)) {
+                got_wit = true;
+                break;
+            }
+        }
+        if (got_wit) {
             double t_w1 = std::chrono::duration<double>(Clock::now() - t_start).count();
-            std::fprintf(stderr, "[foud6] EXACT witness k=%d extracted in %.2fs!\n", wit.k, t_w1 - t_w0);
+            std::fprintf(stderr, "[foud6] EXACT witness k=%d (nots=%d) extracted in %.2fs!\n",
+                         wit.k, count_nots(wit.gates), t_w1 - t_w0);
         } else {
             // Fallback to CGP if noptF extraction hit budget
             double rem = time_budget - std::chrono::duration<double>(Clock::now() - t_start).count();
             if (rem > 0.5) {
-                std::fprintf(stderr, "[foud6] fallback CGP for k=%d (rem=%.2fs)\n", want_k, rem);
-                wit = find_witness_cgp(T, want_k, want_k, std::min(rem, 12.0));
+                std::fprintf(stderr, "[foud6] fallback CGP (max_not=%d) for k=%d (rem=%.2fs)\n", max_not, want_k, rem);
+                wit = find_witness_cgp(T, want_k, want_k, std::min(rem, 12.0), max_not);
             }
         }
 

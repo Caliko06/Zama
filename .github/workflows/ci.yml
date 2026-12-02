@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile C++20 solvers
+        run: python3 ./zama solvers --build
+
+      - name: Run unit & integration tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: CLI smoke checks
+        run: |
+          python3 ./zama --help > /dev/null
+          python3 ./zama autoprobe --help > /dev/null
+          python3 ./zama race --help > /dev/null
+          python3 ./zama solvers
+          python3 ./zama ui --snapshot
+          python3 ./zama watch --guard-only --dry-run

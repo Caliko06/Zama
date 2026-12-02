@@ -10,13 +10,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from zama_core.autoprobe import check_imports_ok, check_statement_match, title_to_regex
 from zama_core.config import load_config
 from zama_core.distill import family_signature, find_unknown_families, slug_from_signature
 from zama_core.ledger import Ledger, Receipt, sha256_text
 from zama_core.race import EventLog, fetch_board
 from zama_core.registry import SolverRegistry
-from zama_core.tui import render_snapshot_text
-from zama_core.upstream import prelint_lean
+from zama_core.tui import extract_active_units, render_snapshot_text
+from zama_core.upstream import CommandResult, UpstreamBridge, prelint_lean
 from zama_core.watch import guard_lean_processes, parse_etime_seconds
 
 
@@ -177,6 +178,111 @@ class TestConfig(unittest.TestCase):
     def test_defaults(self) -> None:
         cfg = load_config(ROOT)
         self.assertEqual(cfg.root, ROOT.resolve())
+
+
+class TestAutoprobeAndFoud6(unittest.TestCase):
+    def test_statement_match_accepts_exact_and_rejects_arity_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lean_ok = Path(td) / "ok.lean"
+            lean_ok.write_text(
+                "import PEqualNP.Defs\n"
+                "theorem PEqualNP.Outside.V_test : "
+                "(∃ C, PEqualNP.MetaComplexity.FanInTwo C ∧ "
+                "PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C ∧ "
+                "PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit 42 (6 * i.val + j.val)) C) := sorry\n",
+                encoding="utf-8",
+            )
+            row_fin6 = {
+                "id": "L-meta-1",
+                "template": (
+                    "theorem PEqualNP.Outside.V_test : "
+                    "(∃ C, PEqualNP.MetaComplexity.FanInTwo C ∧ "
+                    "PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C ∧ "
+                    "PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit 42 (6 * i.val + j.val)) C)"
+                ),
+            }
+            ok, msg = check_statement_match(lean_ok, row_fin6, k=5)
+            self.assertTrue(ok, msg)
+
+            row_fin5 = {
+                "id": "L-meta-2",
+                "template": (
+                    "theorem PEqualNP.Outside.V_test : "
+                    "(∃ C, PEqualNP.MetaComplexity.FanInTwo C ∧ "
+                    "PEqualNP.MetaComplexity.NestedCover.ReadsBack 10 C ∧ "
+                    "PEqualNP.Represents.Represents (fun (i j : Fin 5) => Nat.testBit 42 (5 * i.val + j.val)) C)"
+                ),
+            }
+            ok5, msg5 = check_statement_match(lean_ok, row_fin5, k=5)
+            self.assertFalse(ok5)
+            self.assertIn("ReadsBack", msg5)
+
+            ok_imp, imp_msg = check_imports_ok(lean_ok, row_fin6)
+            self.assertTrue(ok_imp, imp_msg)
+
+    def test_registry_hot_reloads_auto_waves(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            auto_path = Path(td) / "auto_waves.json"
+            reg = SolverRegistry(ROOT / "solvers", auto_waves_path=auto_path)
+            novel_row = {"id": "L-meta-99", "title": "Experimental 6x6 variant table 12345"}
+            self.assertEqual(reg.match(novel_row), [])
+
+            auto_path.write_text(
+                json.dumps([{"wave_hash": "abc1234567", "match_regex": title_to_regex(novel_row["title"]), "solver": "foud6"}]),
+                encoding="utf-8",
+            )
+            reg.reload()
+            self.assertEqual([s.name for s in reg.match(novel_row)], ["foud6"])
+
+    def test_foud6_detects_not_modes_and_strips_notbracket_for_anynot(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("foud6_solve", ROOT / "solvers" / "foud6" / "solve.py")
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        _, t1, _, m1 = mod.extract_T_and_hint({"id": "L-meta-1", "template": "Nat.testBit 99 (6 * i) notCount C ≤ 1"})
+        _, t2, _, m2 = mod.extract_T_and_hint({"id": "L-meta-2", "template": "Nat.testBit 99 (6 * i) notCount C ≤ 2"})
+        _, t0, _, m0 = mod.extract_T_and_hint({"id": "L-meta-3", "template": "Nat.testBit 99 (6 * i) ReadsBack 12"})
+        self.assertEqual((t1, m1), (99, 1))
+        self.assertEqual((t2, m2), (99, 2))
+        self.assertEqual((t0, m0), (99, 0))
+
+        dummy_data = {"dag": [{"M": (1 << 36) - 1, "K": 1, "lanes": []}], "K": 1, "k": 2, "gates": [[0, 0, 1]], "out_wire": 12}
+        src_any = mod.emit_lean("V_test__k2", 99, dummy_data, max_not=0)
+        self.assertNotIn("NotBracket", src_any)
+        self.assertNotIn("notCount", src_any)
+        src_two = mod.emit_lean("V_test__k2", 99, dummy_data, max_not=2)
+        self.assertIn("notCount C ≤ 2", src_two)
+
+
+class TestSubmitRetryAndTuiExpiry(unittest.TestCase):
+    def test_submit_retries_once_on_remote_unpack_failed(self) -> None:
+        bridge = UpstreamBridge(ROOT)
+        calls = []
+
+        def fake_run(args, timeout_s=300):
+            calls.append(args)
+            if len(calls) == 1:
+                return CommandResult(1, "", "error: remote unpack failed: index-pack failed", 0.1)
+            return CommandResult(0, "PR opened", "", 0.1)
+
+        bridge._run = fake_run  # type: ignore[method-assign]
+        res = bridge.submit("L-test-1", ROOT / "README.md", retries=1)
+        self.assertEqual(res.rc, 0)
+        self.assertEqual(len(calls), 2)
+
+    def test_tui_active_units_expire_stale_and_close_terminal(self) -> None:
+        now = 1000.0
+        events = [
+            {"unit_id": "L-stale-1", "status": "running", "epoch": now - 200.0},
+            {"unit_id": "L-live-2", "status": "checking", "epoch": now - 30.0},
+            {"unit_id": "L-done-3", "status": "running", "epoch": now - 20.0},
+            {"unit_id": "L-done-3", "status": "submit_fail", "epoch": now - 10.0},
+        ]
+        active = extract_active_units(events, now=now, ttl_s=150.0)
+        self.assertEqual([a["unit_id"] for a in active], ["L-live-2"])
 
 
 if __name__ == "__main__":
