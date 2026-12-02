@@ -92,11 +92,17 @@ def fetch_unit_detail(unit_id: str, timeout_s: int = 15) -> dict[str, Any] | Non
         return None
 
 
+_PR_CACHE_LOCK = threading.Lock()
+_PR_CACHE_TS = 0.0
+_PR_CACHE_UNITS: set[str] = set()
+DEFAULT_DESK_ROW_URL = "https://pequalnp.com/desk/row?gap={unit_id}"
+
+
 def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int = 15) -> set[str]:
-    """Return unit IDs that already have an open PR on the upstream proofs repo."""
+    """Return unit IDs that already have an OPEN or MERGED PR on the upstream proofs repo."""
     try:
         proc = subprocess.run(
-            ["gh", "pr", "list", "-R", upstream_repo, "--state", "open", "--limit", "200", "--json", "title"],
+            ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "200", "--json", "title,state"],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -106,11 +112,49 @@ def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int
         prs = json.loads(proc.stdout)
         claimed: set[str] = set()
         for pr in prs:
-            for m in re.findall(r"\bL-[a-zA-Z0-9_-]+\b", str(pr.get("title", ""))):
+            if str(pr.get("state", "")).upper() == "CLOSED":
+                continue
+            for m in re.findall(r"\bL-[a-z]+-\d+\b", str(pr.get("title", ""))):
                 claimed.add(m)
         return claimed
     except Exception:
         return set()
+
+
+def desk_row_has_pr(unit_id: str, timeout_s: int = 10) -> bool:
+    """Return True if pequalnp.com/desk/row reports an open or attached PR for unit_id."""
+    url = DEFAULT_DESK_ROW_URL.format(unit_id=unit_id)
+    req = urllib.request.Request(url, headers={"User-Agent": "Zama/1.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for g in data.get("gaps", []) if isinstance(data, dict) else []:
+            if g.get("id") == unit_id:
+                return bool(g.get("pr_open") or g.get("pr_numbers"))
+        return False
+    except Exception:
+        return False
+
+
+def has_existing_pr(
+    unit_id: str,
+    upstream_repo: str = DEFAULT_UPSTREAM_GH,
+    *,
+    ttl_s: float = 4.0,
+    check_desk: bool = True,
+) -> bool:
+    """Strict zero-duplicate PR guard: True if ANY open/merged PR exists on GitHub OR desk."""
+    global _PR_CACHE_TS, _PR_CACHE_UNITS
+    now = time.monotonic()
+    with _PR_CACHE_LOCK:
+        if now - _PR_CACHE_TS > ttl_s:
+            fresh = fetch_claimed_units(upstream_repo=upstream_repo, timeout_s=15)
+            if fresh or _PR_CACHE_TS == 0.0:
+                _PR_CACHE_UNITS = fresh
+            _PR_CACHE_TS = time.monotonic()
+        if unit_id in _PR_CACHE_UNITS:
+            return True
+    return desk_row_has_pr(unit_id) if check_desk else False
 
 
 def _already_solved_units(ledger: Ledger) -> set[str]:
@@ -269,22 +313,31 @@ def run_race(
             status = "verified"
             submit_detail = f"{lint.size_bytes} B"
             if submit and not standalone_lean:
-                events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="submitting")
-                with submit_sem:
-                    sub = (
-                        bridge.submit_ahead(unit_id, sres.lean_path)
-                        if solve_ahead
-                        else bridge.submit(unit_id, sres.lean_path)
-                    )
-                if sub.rc == 0:
-                    status = "submitted"
-                else:
-                    status = "verified"
-                    submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
+                is_live_board = not (board_source and Path(board_source).is_file())
+                if skip_claimed and is_live_board and has_existing_pr(unit_id):
+                    status = "pr_exists"
+                    submit_detail = "dropped: PR already exists on GitHub/desk"
                     events.emit(
                         worker=wname, unit_id=unit_id, solver=spec.name, phase="submit",
-                        status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail,
+                        status="pr_exists", detail=submit_detail,
                     )
+                else:
+                    events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="submit", status="submitting")
+                    with submit_sem:
+                        sub = (
+                            bridge.submit_ahead(unit_id, sres.lean_path)
+                            if solve_ahead
+                            else bridge.submit(unit_id, sres.lean_path)
+                        )
+                    if sub.rc == 0:
+                        status = "submitted"
+                    else:
+                        status = "verified"
+                        submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
+                        events.emit(
+                            worker=wname, unit_id=unit_id, solver=spec.name, phase="submit",
+                            status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail,
+                        )
 
             rec = Receipt(
                 unit_id=unit_id,

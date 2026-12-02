@@ -30,7 +30,7 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 ## Why Zama?
 
 - **Portable & dependency-free:** Python 3.10+ standard library only + C++20 native solvers. Works on macOS and Linux with zero cloud lock-in.
-- **Upstream-native:** Wraps `<PNP_REPO>/tools/pnp.sh` (`setup`, `next`, `check`, `submit`, `release`) with bounded submit concurrency and automatic retry on transient GitHub push errors.
+- **Upstream-native & Zero-Duplicate PR Guard:** Wraps `<PNP_REPO>/tools/pnp.sh` (`setup`, `next`, `check`, `submit`, `release`) with bounded submit concurrency, automatic retry on transient GitHub push errors, and a strict pre-submit guard (`has_existing_pr`) checking both live GitHub GraphQL (`OPEN`/`MERGED` PRs) and `pequalnp.com/desk/row` right before submission so Zama never opens duplicate PRs.
 - **Drop-in solver plugins:** Add a folder under `solvers/<name>/` with a `solver.json` manifest; Zama auto-discovers, builds, pre-lints, and verifies it.
 - **Verifiable collective intelligence:** Export `receipts.jsonl`, share it with peers, and import theirs with automatic deduplication by statement + proof hash.
 
@@ -81,10 +81,11 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 
 ---
 
-## Included Deterministic Solvers (10 plugins)
+## Included Deterministic Solvers (11 plugins)
 
 | Solver | Type | Target family |
 |---|---|---|
+| `value6` | Python | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`) |
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
 | `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via compact bitLane DAG |

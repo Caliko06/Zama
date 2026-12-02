@@ -141,7 +141,7 @@ class TestRaceAndTUI(unittest.TestCase):
                 snap = render_snapshot_text(cfg)
                 self.assertIn("ZAMA SHIPPING", snap)
                 self.assertIn("L-fixture-1", snap)
-                self.assertIn("solvers=10", snap)
+                self.assertIn("solvers=11", snap)
             finally:
                 if old_led is None:
                     os.environ.pop("ZAMA_LEDGER", None)
@@ -358,6 +358,61 @@ class TestShippingVigiaFleetAndSolveAhead(unittest.TestCase):
                     os.environ.pop("ZAMA_RUNS_DIR", None)
                 else:
                     os.environ["ZAMA_RUNS_DIR"] = old_runs
+
+
+class TestZeroDuplicateGuardAndValue6(unittest.TestCase):
+    def test_has_existing_pr_blocks_open_and_merged_ignores_closed(self) -> None:
+        import zama_core.race as race_mod
+        from unittest.mock import patch
+
+        sample_prs = json.dumps([
+            {"title": "Prove L-meta-90001", "state": "OPEN"},
+            {"title": "Prove L-meta-90002", "state": "MERGED"},
+            {"title": "Prove L-meta-90003", "state": "CLOSED"},
+        ])
+
+        class _Proc:
+            returncode = 0
+            stdout = sample_prs
+
+        race_mod._PR_CACHE_TS = 0.0
+        race_mod._PR_CACHE_UNITS = set()
+        with patch("zama_core.race.subprocess.run", return_value=_Proc()):
+            self.assertTrue(race_mod.has_existing_pr("L-meta-90001", check_desk=False))
+            self.assertTrue(race_mod.has_existing_pr("L-meta-90002", check_desk=False))
+            self.assertFalse(race_mod.has_existing_pr("L-meta-90003", check_desk=False))
+            self.assertFalse(race_mod.has_existing_pr("L-meta-90004", check_desk=False))
+
+    def test_check_statement_match_enforces_hascircuitsize_arity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lean_file = Path(td) / "V_meta_1__k8.lean"
+            lean_file.write_text(
+                "import PEqualNP.Defs\n"
+                "theorem PEqualNP.Outside.V_meta_1__k8 : PEqualNP.HasCircuitSize 6 42 8 := by sorry\n",
+                encoding="utf-8",
+            )
+            ok6, _ = check_statement_match(
+                lean_file,
+                {"id": "L-meta-1", "template": "theorem PEqualNP.Outside.V_meta_1__k@@VALUE@@ : PEqualNP.HasCircuitSize 6 42 @@VALUE@@"},
+                k=8,
+            )
+            ok7, msg7 = check_statement_match(
+                lean_file,
+                {"id": "L-meta-2", "template": "theorem PEqualNP.Outside.V_meta_2__k@@VALUE@@ : PEqualNP.HasCircuitSize 7 42 @@VALUE@@"},
+                k=8,
+            )
+            self.assertTrue(ok6)
+            self.assertFalse(ok7)
+            self.assertIn("HasCircuitSize", msg7)
+
+    def test_value6_solver_registered_and_matches_wave(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        row = {
+            "id": "L-meta-125770",
+            "title": "The six-input function with table 123456789 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+        }
+        matched = [s.name for s in reg.match(row)]
+        self.assertIn("value6", matched)
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from .vigia import is_stealth, set_stealth
 ACTIVE_TTL_SECS = 150.0  # Auto-expire stale in-flight rows after 2m30s
 DONE_TTL_SECS = 600.0    # Keep completed rows visible for 10m
 TERMINAL_STATUSES = frozenset({
-    "verified", "submitted", "lean_fail", "lint_fail", "solver_fail",
+    "verified", "submitted", "pr_exists", "lean_fail", "lint_fail", "solver_fail",
     "submit_fail", "hypothesis_failed", "registered", "killed", "would_kill",
 })
 PHASE_INDEX = {

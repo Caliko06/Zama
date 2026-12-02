@@ -63,7 +63,7 @@ def check_statement_match(lean_path: Path, row: dict[str, Any], k: int = 0) -> t
     exp_norm = _norm(expected)
     thm_tail = lean_norm.split("theorem PEqualNP.Outside.")[-1]
 
-    for pred in ("Monotone2", "FanInTwo", "ReadsBack", "notCount", "Represents"):
+    for pred in ("Monotone2", "FanInTwo", "ReadsBack", "notCount", "Represents", "HasCircuitSize"):
         in_exp = pred in exp_norm
         in_lean = pred in thm_tail
         if in_exp != in_lean:
@@ -72,6 +72,7 @@ def check_statement_match(lean_path: Path, row: dict[str, Any], k: int = 0) -> t
     for pat, label in (
         (r"ReadsBack\s+\d+", "ReadsBack N"),
         (r"Fin\s+\d+", "Fin N"),
+        (r"HasCircuitSize\s+\d+", "HasCircuitSize N"),
         (r"notCount\s+C\s*≤\s*\d+", "notCount bound"),
     ):
         exp_m = set(re.findall(pat, exp_norm))

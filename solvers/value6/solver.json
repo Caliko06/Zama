@@ -1,0 +1,14 @@
+{
+  "name": "value6",
+  "family": "L-meta-value6",
+  "description": "Exact minimum AND/OR/NOT fan-in-two circuit size (HasCircuitSize 6) for 6-input Boolean functions",
+  "match_regex": "The six-input function with table \\d+ has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 120
+}
