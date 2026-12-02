@@ -555,7 +555,8 @@ def _render_ansi_frame(
             uc = G
         track = _ansi_track(ph, st, el, is_act, frame)
         st_col = OK if st in ("verified", "submitted") else (R if "fail" in st else (W if is_act else G))
-        detail = f"{str(r.get('worker', ''))} {str(r.get('detail', ''))}".strip()
+        raw_det = " ".join(str(r.get("detail", "")).split())
+        detail = f"{str(r.get('worker', ''))} {raw_det}".strip()
         mainb.append(
             f" {lead} {uc}{str(r.get('unit_id', '')):<15}{RST} {G}{str(r.get('solver', '')):<10}{RST} "
             f"{track}  {st_col}{st:<11}{RST} {W}{_dur(el):>7}{RST}  {G}{detail}{RST}"
@@ -577,15 +578,16 @@ def _render_ansi_frame(
         st = str(e.get("status", ""))
         col = OK if st in ("verified", "submitted", "registered") else (R if "fail" in st or st == "killed" else (AM if st == "restarting" else G))
         gl = "✓" if st in ("verified", "submitted") else ("✗" if "fail" in st else "›")
+        det_one = " ".join(str(e.get("detail", "")).split())
         mainb.append(
             f" {D}{str(e.get('ts', '')):<8}{RST} {D}{str(e.get('worker', '')):<6}{RST} "
-            f"{col}{gl}{RST} {W}{str(e.get('unit_id', '')):<15}{RST} {col}{st:<12}{RST} {G}{str(e.get('detail', ''))}{RST}"
+            f"{col}{gl}{RST} {W}{str(e.get('unit_id', '')):<15}{RST} {col}{st:<12}{RST} {G}{det_one}{RST}"
         )
 
     if two:
         for i in range(body_h):
-            left_l = mainb[i] if i < len(mainb) else ""
-            right_l = side[i] if i < len(side) else ""
+            left_l = _fit(mainb[i], mw) if i < len(mainb) else ""
+            right_l = _fit(side[i], sw) if i < len(side) else ""
             out.append(f"{_pad(left_l, mw)}  {right_l}")
     else:
         out.extend(mainb[:main_h])
