@@ -118,6 +118,30 @@ class Ledger:
         ).fetchone()
         return row is not None
 
+    def clear_failures(self, solver: str, unit_ids: list[str] | None = None) -> int:
+        """Remove failure tombstones for a solver (e.g. after solver source updates) so units can retry."""
+        if unit_ids:
+            placeholders = ",".join("?" for _ in unit_ids)
+            cur = self._conn.execute(
+                f"""
+                DELETE FROM receipts
+                WHERE solver = ? AND unit_id IN ({placeholders})
+                  AND status IN ('solver_fail', 'lint_fail', 'lean_fail', 'hypothesis_failed')
+                """,
+                (solver, *unit_ids),
+            )
+        else:
+            cur = self._conn.execute(
+                """
+                DELETE FROM receipts
+                WHERE solver = ?
+                  AND status IN ('solver_fail', 'lint_fail', 'lean_fail', 'hypothesis_failed')
+                """,
+                (solver,),
+            )
+        self._conn.commit()
+        return cur.rowcount
+
     def summary(self) -> dict[str, Any]:
         rows = self._conn.execute(
             "SELECT status, COUNT(*) AS n FROM receipts GROUP BY status ORDER BY n DESC"

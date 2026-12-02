@@ -283,6 +283,8 @@ def run_autoprobe(
                 continue
             seen.add(wh)
             ok, msg = probe_wave(cfg, reg, bridge, sig, rows, events=events, verify_lean=bridge.is_ready()[0])
+            if not ok:
+                record_zeroday_wave(cfg, wh, rows, msg)
             print(f"  [{'OK  ' if ok else 'MISS'}] {msg}")
         if once:
             return 0

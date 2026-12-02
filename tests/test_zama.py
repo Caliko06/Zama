@@ -565,5 +565,99 @@ class TestShippingOnboardingPreflight(unittest.TestCase):
             self.assertTrue((s2 / "bin2").is_file())
 
 
+class TestActiveBugFixes(unittest.TestCase):
+    def test_already_solved_retries_verified_when_submit_enabled(self) -> None:
+        from zama_core.race import _already_solved_units
+
+        with tempfile.TemporaryDirectory() as td:
+            led = Ledger(Path(td) / "led.sqlite")
+            led.record(Receipt("L-u-1", "fam", "h1", "s", "deterministic", "verified", 0, 1.0))
+            led.record(Receipt("L-u-2", "fam", "h2", "s", "deterministic", "submitted", 0, 1.0))
+            led.record(Receipt("L-u-3", "fam", "h3", "s", "deterministic", "pr_exists", 0, 1.0))
+            self.assertEqual(_already_solved_units(led, submit=False), {"L-u-1", "L-u-2", "L-u-3"})
+            self.assertEqual(_already_solved_units(led, submit=True), {"L-u-2", "L-u-3"})
+            led.close()
+
+    def test_ledger_clear_failures_unblocks_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            led = Ledger(Path(td) / "led.sqlite")
+            led.record(Receipt("L-u-9", "fam", "h9", "value6", "deterministic", "solver_fail", None, 0.5, failure_reason="timeout"))
+            self.assertTrue(led.has_failed("h9", "value6"))
+            removed = led.clear_failures("value6", ["L-u-9"])
+            self.assertEqual(removed, 1)
+            self.assertFalse(led.has_failed("h9", "value6"))
+            led.close()
+
+    def test_run_race_once_no_nameerror(self) -> None:
+        from zama_core.race import run_race
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            fake_repo = tdp / "pequalnp"
+            (fake_repo / "tools").mkdir(parents=True)
+            (fake_repo / "tools" / "pnp.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            board = tdp / "board.json"
+            board.write_text("[]", encoding="utf-8")
+            old = {k: os.environ.get(k) for k in ("PNP_REPO", "ZAMA_LEDGER", "ZAMA_RUNS_DIR")}
+            try:
+                os.environ["PNP_REPO"] = str(fake_repo)
+                os.environ["ZAMA_LEDGER"] = str(tdp / "led.sqlite")
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                cfg = load_config(ROOT)
+                rc = run_race(cfg, once=True, board_source=str(board), skip_claimed=False)
+                self.assertEqual(rc, 0)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_guard_lean_processes_respects_scope_substr(self) -> None:
+        from unittest.mock import patch
+
+        fake_ps = (
+            "  101 9500000 06:00 /Users/x/.elan/bin/lean /Users/x/pnp-slots/s3/proof.lean\n"
+            "  202 9500000 06:00 /Users/x/.elan/bin/lean /Users/x/Zama/runs/L-meta-1/p.lean\n"
+        )
+        with patch("zama_core.watch.subprocess.check_output", return_value=fake_ps):
+            flagged = guard_lean_processes(
+                max_rss_mb=8192,
+                max_secs=300,
+                dry_run=True,
+                scope_substr="/Users/x/Zama/runs",
+            )
+        self.assertEqual([pid for pid, _ in flagged], [202])
+
+    def test_autoprobe_miss_records_zeroday_queue(self) -> None:
+        from zama_core.autoprobe import run_autoprobe
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            board = tdp / "board.json"
+            rows = [{"id": f"L-zd-{i}", "title": f"Unmatched alien circuit {i}"} for i in range(5)]
+            board.write_text(json.dumps(rows), encoding="utf-8")
+            old = {k: os.environ.get(k) for k in ("PNP_REPO", "ZAMA_RUNS_DIR", "ZAMA_ZERODAY_HOOK")}
+            try:
+                os.environ["PNP_REPO"] = str(tdp / "missing_repo")
+                os.environ["ZAMA_RUNS_DIR"] = str(tdp / "runs")
+                os.environ["ZAMA_ZERODAY_HOOK"] = ""
+                cfg = load_config(ROOT)
+                rc = run_autoprobe(cfg, board_source=str(board), min_open=2, once=True)
+                self.assertEqual(rc, 0)
+                qpath = tdp / "runs" / "zeroday_queue.jsonl"
+                self.assertTrue(qpath.is_file())
+                rec = json.loads(qpath.read_text(encoding="utf-8").strip())
+                self.assertEqual(rec["count"], 5)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

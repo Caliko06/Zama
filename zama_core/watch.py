@@ -33,12 +33,18 @@ def guard_lean_processes(
     max_secs: int = 300,
     events: EventLog | None = None,
     dry_run: bool = False,
+    scope_substr: str | None = None,
 ) -> list[tuple[int, str]]:
-    """Inspect running `lean` processes; kill any exceeding RSS or elapsed caps."""
+    """Inspect running `lean` processes; kill any exceeding RSS or elapsed caps.
+
+    When `scope_substr` is set, only processes whose full command line contains
+    `scope_substr` are eligible (prevents killing unrelated Lean processes such as
+    an active Shipping pipeline or interactive editor).
+    """
     killed: list[tuple[int, str]] = []
     try:
         out = subprocess.check_output(
-            ["ps", "-eo", "pid=,rss=,etime=,comm="],
+            ["ps", "-eo", "pid=,rss=,etime=,args="],
             text=True,
             timeout=5,
         )
@@ -49,9 +55,11 @@ def guard_lean_processes(
         parts = line.strip().split(None, 3)
         if len(parts) < 4:
             continue
-        pid_s, rss_kb_s, etime_s, comm = parts
-        base = os.path.basename(comm)
+        pid_s, rss_kb_s, etime_s, args = parts
+        base = os.path.basename(args.split(None, 1)[0])
         if base != "lean":
+            continue
+        if scope_substr and scope_substr not in args:
             continue
         try:
             pid = int(pid_s)
@@ -140,7 +148,9 @@ class Supervisor:
             m.name: {"pid": m.proc.pid if m.proc and m.proc.poll() is None else None, "restarts": m.restarts}
             for m in self.managed
         }
-        self.pids_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        tmp = self.pids_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self.pids_path)
 
     def start_all(self) -> None:
         log_dir = self.cfg.runs_dir / "logs"
@@ -175,7 +185,12 @@ class Supervisor:
                 )
                 m.proc = None
         self.start_all()
-        guard_lean_processes(self.max_rss_mb, self.max_lean_secs, events=self.events)
+        guard_lean_processes(
+            self.max_rss_mb,
+            self.max_lean_secs,
+            events=self.events,
+            scope_substr=str(self.cfg.runs_dir),
+        )
 
     def stop_all(self) -> None:
         self._stop = True

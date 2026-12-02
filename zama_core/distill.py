@@ -255,7 +255,7 @@ def run_distill_scan(
     ledger = Ledger(cfg.ledger_path)
     try:
         while True:
-            reg = SolverRegistry(cfg.root / "solvers")
+            reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
             board = fetch_board(board_source)
             unknowns = find_unknown_families(reg, board, min_open=min_open)
             print(f"[distill] board={len(board)} unknown_families={len(unknowns)} providers={','.join(cfg.ai_providers) or 'none'}")

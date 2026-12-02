@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
-from .fleet import parse_fleet_spec, run_remote_solver, select_node
+from .fleet import FleetHealth, parse_fleet_spec, run_remote_solver, select_node
 from .ledger import Ledger, Receipt, sha256_file, sha256_text
 from .registry import SolverRegistry, row_statement_text, row_unit_id
 from .upstream import UpstreamBridge, prelint_lean
@@ -102,7 +102,7 @@ def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int
     """Return unit IDs that already have an OPEN or MERGED PR on the upstream proofs repo."""
     try:
         proc = subprocess.run(
-            ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "500", "--json", "title,state"],
+            ["gh", "pr", "list", "-R", upstream_repo, "--state", "open", "--limit", "500", "--json", "title,state"],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -157,9 +157,10 @@ def has_existing_pr(
     return desk_row_has_pr(unit_id) if check_desk else False
 
 
-def _already_solved_units(ledger: Ledger) -> set[str]:
+def _already_solved_units(ledger: Ledger, *, submit: bool = False) -> set[str]:
+    statuses = "('submitted', 'pr_exists')" if submit else "('verified', 'submitted', 'pr_exists')"
     rows = ledger._conn.execute(
-        "SELECT DISTINCT unit_id FROM receipts WHERE status IN ('verified', 'submitted')"
+        f"SELECT DISTINCT unit_id FROM receipts WHERE status IN {statuses}"
     ).fetchall()
     return {str(r["unit_id"]) for r in rows}
 
@@ -171,6 +172,7 @@ class SolverRetryTracker:
 
     def __init__(self, solvers_dir: Path) -> None:
         self.solvers_dir = solvers_dir
+        self._lock = threading.Lock()
         self._mtimes: dict[str, float] = {}
         self._failed: dict[str, set[str]] = {}
 
@@ -188,21 +190,29 @@ class SolverRetryTracker:
         return mt
 
     def record_failure(self, solver_name: str, unit_id: str) -> None:
-        if solver_name not in self._mtimes:
-            self._mtimes[solver_name] = self._solver_mtime(solver_name)
-        self._failed.setdefault(solver_name, set()).add(unit_id)
+        with self._lock:
+            if solver_name not in self._mtimes:
+                self._mtimes[solver_name] = self._solver_mtime(solver_name)
+            self._failed.setdefault(solver_name, set()).add(unit_id)
+
+    def pop_retryable_by_solver(self) -> dict[str, list[str]]:
+        retry: dict[str, list[str]] = {}
+        with self._lock:
+            for sname, uids in list(self._failed.items()):
+                if not uids:
+                    continue
+                cur = self._solver_mtime(sname)
+                prev = self._mtimes.get(sname, cur)
+                self._mtimes[sname] = cur
+                if cur > prev:
+                    retry[sname] = sorted(uids)
+                    uids.clear()
+        return retry
 
     def pop_retryable(self) -> list[str]:
         retry: list[str] = []
-        for sname, uids in list(self._failed.items()):
-            if not uids:
-                continue
-            cur = self._solver_mtime(sname)
-            prev = self._mtimes.get(sname, cur)
-            self._mtimes[sname] = cur
-            if cur > prev:
-                retry.extend(sorted(uids))
-                uids.clear()
+        for uids in self.pop_retryable_by_solver().values():
+            retry.extend(uids)
         return retry
 
 
@@ -239,6 +249,8 @@ def run_race(
     submit_sem = threading.Semaphore(n_submit)
     ledger_lock = threading.Lock()
     ledger = Ledger(cfg.ledger_path)
+    retry_tracker = SolverRetryTracker(cfg.root / "solvers")
+    fleet_health = FleetHealth()
     seen_board_ids: set[str] = set()
 
     def handle_one(idx: int, row: dict[str, Any]) -> Receipt:
@@ -262,7 +274,7 @@ def run_race(
         row_path = run_dir / f"{unit_id}.row.json"
         row_path.write_text(json.dumps(full_row, indent=2, sort_keys=True), encoding="utf-8")
 
-        target_node = select_node(fleet, unit_id)
+        target_node = fleet_health.select_healthy_node(fleet, unit_id)
         for spec in matches:
             with ledger_lock:
                 if ledger.has_failed(stmt_hash, spec.name):
@@ -272,9 +284,12 @@ def run_race(
             sres = None
             if not target_node.is_local:
                 sres = run_remote_solver(target_node, spec.name, row_path, run_dir, spec.timeout_s)
+                if sres is None:
+                    fleet_health.mark_down(target_node)
             if sres is None or not sres.ok:
                 sres = registry.run(spec, row_path, run_dir)
             if not sres.ok or sres.lean_path is None:
+                retry_tracker.record_failure(spec.name, unit_id)
                 rec = Receipt(
                     unit_id=unit_id,
                     family=spec.family,
@@ -413,12 +428,15 @@ def run_race(
                 continue
 
             registry.reload()
-            for r_uid in retry_tracker.pop_retryable():
-                done.discard(r_uid)
+            retry_by_solver = retry_tracker.pop_retryable_by_solver()
+            if retry_by_solver:
+                with ledger_lock:
+                    for sname, uids in retry_by_solver.items():
+                        ledger.clear_failures(sname, uids)
             board = fetch_board(board_source)
             claimed = fetch_claimed_units() if (skip_claimed and not (board_source and Path(board_source).is_file())) else set()
             with ledger_lock:
-                done_ids = _already_solved_units(ledger)
+                done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
 
             candidates = []
             fresh_ids: list[str] = []
