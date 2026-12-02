@@ -4,7 +4,7 @@
 Two-stage deterministic pipeline (zero external SAT/repo dependencies):
   1. Upper bound: native 64-bit CGP (`cgp6.c`, ~60M evals/s) with parallel multi-seed descent from vmax.
   2. Lower bound + Lean 4 proof: `gen10_dev.py` slice-cut kernel-checked certificate (handles k=1..12).
-Prints `OK <path> k=<k>` per both Zama SolverRegistry and pequalnp-auto families.py contracts.
+Prints `OK <path> k=<k>` per Zama SolverRegistry contract.
 """
 from __future__ import annotations
 

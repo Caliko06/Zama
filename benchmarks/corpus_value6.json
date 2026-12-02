@@ -1,0 +1,92 @@
+[
+  {
+    "id": "L-meta-125881",
+    "kind": "value",
+    "value_max": 10,
+    "table": "12804209905346919709",
+    "title": "The six-input function with table 12804209905346919709 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 85.0,
+    "baseline_status": "not_solved_k10 (baseline)"
+  },
+  {
+    "id": "L-meta-125860",
+    "kind": "value",
+    "value_max": 10,
+    "table": "71775900001029324",
+    "title": "The six-input function with table 71775900001029324 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 67.2,
+    "baseline_status": "GEN_FAIL (67.2s)"
+  },
+  {
+    "id": "L-meta-125861",
+    "kind": "value",
+    "value_max": 10,
+    "table": "361700868401067508",
+    "title": "The six-input function with table 361700868401067508 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 59.1,
+    "baseline_status": "AssertionError (59.1s)"
+  },
+  {
+    "id": "L-meta-125879",
+    "kind": "value",
+    "value_max": 10,
+    "table": "12298108525282828303",
+    "title": "The six-input function with table 12298108525282828303 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 35.6,
+    "baseline_status": "GEN_FAIL (35.6s)"
+  },
+  {
+    "id": "L-meta-125882",
+    "kind": "value",
+    "value_max": 10,
+    "table": "12804599138156221203",
+    "title": "The six-input function with table 12804599138156221203 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 85.0,
+    "baseline_status": "TIMEOUT 85s"
+  },
+  {
+    "id": "L-meta-125883",
+    "kind": "value",
+    "value_max": 10,
+    "table": "12948890938015678668",
+    "title": "The six-input function with table 12948890938015678668 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 85.0,
+    "baseline_status": "TIMEOUT 85s"
+  },
+  {
+    "id": "L-meta-125767",
+    "kind": "value",
+    "value_max": 8,
+    "table": "18443647784539979680",
+    "title": "The six-input function with table 18443647784539979680 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 20.7,
+    "baseline_status": "GEN_FAIL (20.7s)"
+  },
+  {
+    "id": "L-meta-125744",
+    "kind": "value",
+    "value_max": 8,
+    "table": "17433734461428727807",
+    "title": "The six-input function with table 17433734461428727807 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 20.5,
+    "baseline_status": "GEN_FAIL (20.5s)"
+  },
+  {
+    "id": "L-meta-125855",
+    "kind": "value",
+    "value_max": 9,
+    "table": "18446743588394989455",
+    "title": "The six-input function with table 18446743588394989455 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 21.6,
+    "baseline_status": "GEN_FAIL (21.6s)"
+  },
+  {
+    "id": "L-meta-125850",
+    "kind": "value",
+    "value_max": 9,
+    "table": "18446464947982043690",
+    "title": "The six-input function with table 18446464947982043690 has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
+    "baseline_s": 21.4,
+    "baseline_status": "GEN_FAIL (21.4s)"
+  }
+]

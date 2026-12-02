@@ -46,7 +46,8 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 2. **Initialize Zama, compile native solvers, and verify your environment:**
    ```bash
    make init          # creates .env from .env.example — edit PNP_REPO and PNP_HANDLE
-   make build         # compiles C++20 solvers (foud6, sixl, onerow, onerowl)
+   make build         # compiles native C/C++20 solvers (foud6, sixl, onerow, onerowl, value6/cgp6)
+   make bench         # runs reproducible 10-unit value6 (HasCircuitSize 6) benchmark
    make test          # runs the full unit & integration test suite
    make doctor        # verifies python3, c++, lake, gh, upstream repo, and solvers
    ```
@@ -85,7 +86,7 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 
 | Solver | Type | Target family |
 |---|---|---|
-| `value6` | Python | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`) |
+| `value6` | C + Python + Lean | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`, native `u64` CGP + slice-cut kernel certificate) |
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
 | `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via compact bitLane DAG |
@@ -96,6 +97,28 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 | `oneside` | Python + Lean | One-a-side bipartite graph AND/OR lower bounds via induced P4 |
 | `twolit` | Python + Lean | Two-literal monotone function refute certificates |
 | `hull` | Python | Affine hull modulo *k* decision & certificates |
+
+---
+
+
+## Reproducible Benchmark (`value6` / `HasCircuitSize 6`)
+
+Run the 10-unit corpus from wave `e2c6b99338` (`benchmarks/corpus_value6.json`) in one command:
+
+```bash
+make bench                                      # fast generation + pre-lint (~38s for all 10 units)
+./zama bench --lean ../pequalnp-proofs/lean     # add independent Lean 4 kernel verification
+```
+
+Measured on Apple M4 against the pre-refactor `kissat` + unpatched `gen10` baseline (all 10 units previously failed in production):
+
+- **Solved + pre-linted:** **10/10** (baseline: **0/10**)
+- **Total wall time:** **37.52 s** vs **501.1 s** baseline (**13.4× faster**)
+- **Independent Lean 4 kernel checks (`lake env lean`, `rc=0`):**
+  - `L-meta-125881` (`k=10`, 151 KB): generated in `3.62 s`, kernel-verified in **`16.2 s`**
+  - `L-meta-125860` (`k=8`, 147 KB): generated in `3.42 s`, kernel-verified in **`11.6 s`**
+  - `L-meta-125861` (`k=10`, 203 KB): generated in `4.22 s`, kernel-verified in **`24.9 s`**
+- **Key engineering fixes:** native 64-bit `cgp6.c` upper-bound search (~0.3–1.1 s vs 20–85 s SAT), XOR non-unate boundary edges (`u ^ (1 << PHYS[i])` in `gen10_dev.py`, fixing `proper_failG` and shrinking proofs 37–80%), and `subs[:8]` bit-pack guard in `find_cut` (eliminating `AssertionError` on `k=10`).
 
 ---
 

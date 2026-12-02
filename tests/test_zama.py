@@ -427,6 +427,13 @@ class TestValue6Solver(unittest.TestCase):
         self.assertTrue((spec.directory / "cgp6.c").is_file())
         self.assertTrue((spec.directory / "gen10_dev.py").is_file())
 
+    def test_value6_corpus_all_match(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        corpus = json.loads((ROOT / "benchmarks" / "corpus_value6.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(corpus), 10)
+        for row in corpus:
+            self.assertIn("value6", [s.name for s in reg.match(row)], row["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

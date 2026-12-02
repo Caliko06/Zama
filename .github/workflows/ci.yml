@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compile C++20 solvers
+      - name: Compile native C/C++20 solvers
         run: python3 ./zama solvers --build
 
       - name: Run unit & integration tests
@@ -36,3 +36,4 @@ jobs:
           python3 ./zama solvers
           python3 ./zama ui --snapshot
           python3 ./zama watch --guard-only --dry-run
+          python3 ./zama bench --limit 1

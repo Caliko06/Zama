@@ -114,7 +114,7 @@ class Search:
         if r is None: r = self.deco_c[w] = (w, projBit(self.sl.r1, w), projBit(self.sl.r2, w))
         return r
     def find_cut(self, s, cz):
-        for j, sub in enumerate(self.subs):
+        for j, sub in enumerate(self.subs[:8]):
             d = sub.dm
             nconst = sum(1 for w in cz if isConstB(d, w))
             room = sub.L + nconst - s - 1          # need p <= room
