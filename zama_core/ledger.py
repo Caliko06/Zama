@@ -303,6 +303,30 @@ class Ledger:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def recover_stale_units(self) -> dict[str, int]:
+        """Reconcile in-flight units left behind after a crash/restart so nothing stays wedged in the TUI."""
+        now = time.time()
+        # Any SUBMITTING/QUEUED_SUBMIT unit goes back to VERIFIED_PENDING_SUBMIT for immediate retry
+        cur_sub = self._conn.execute(
+            """
+            UPDATE units
+            SET state = 'VERIFIED_PENDING_SUBMIT', next_retry_at = 0.0, updated_at = ?, detail = 'recovered after restart'
+            WHERE state IN ('QUEUED_SUBMIT', 'SUBMITTING') AND lean_path != ''
+            """,
+            (now,),
+        )
+        # Any SOLVING/QUEUED_LEAN/VERIFYING unit is reset to DISCOVERED so it re-enters cleanly (no ghost rows)
+        cur_act = self._conn.execute(
+            """
+            UPDATE units
+            SET state = 'DISCOVERED', updated_at = ?, detail = 'recovered after restart'
+            WHERE state IN ('SOLVING', 'QUEUED_LEAN', 'VERIFYING')
+            """,
+            (now,),
+        )
+        self._conn.commit()
+        return {"submit_recovered": cur_sub.rowcount, "active_recovered": cur_act.rowcount}
+
     def upsert_wave(
         self,
         wave_hash: str,

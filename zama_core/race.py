@@ -138,24 +138,34 @@ def desk_row_has_pr(unit_id: str, timeout_s: int = 10) -> bool:
         return False
 
 
+def fetch_claimed_units_cached(
+    upstream_repo: str = DEFAULT_UPSTREAM_GH,
+    *,
+    ttl_s: float = 15.0,
+    timeout_s: int = 15,
+) -> set[str]:
+    """Thread-safe TTL-cached set of unit IDs with open PRs (avoids redundant `gh` spawns)."""
+    global _PR_CACHE_TS, _PR_CACHE_UNITS
+    now = time.monotonic()
+    with _PR_CACHE_LOCK:
+        if now - _PR_CACHE_TS > ttl_s or _PR_CACHE_TS == 0.0:
+            fresh = fetch_claimed_units(upstream_repo=upstream_repo, timeout_s=timeout_s)
+            if fresh or _PR_CACHE_TS == 0.0:
+                _PR_CACHE_UNITS = fresh
+            _PR_CACHE_TS = time.monotonic()
+        return set(_PR_CACHE_UNITS)
+
+
 def has_existing_pr(
     unit_id: str,
     upstream_repo: str = DEFAULT_UPSTREAM_GH,
     *,
-    ttl_s: float = 4.0,
+    ttl_s: float = 15.0,
     check_desk: bool = True,
 ) -> bool:
     """Strict zero-duplicate PR guard: True if ANY open/merged PR exists on GitHub OR desk."""
-    global _PR_CACHE_TS, _PR_CACHE_UNITS
-    now = time.monotonic()
-    with _PR_CACHE_LOCK:
-        if now - _PR_CACHE_TS > ttl_s:
-            fresh = fetch_claimed_units(upstream_repo=upstream_repo, timeout_s=15)
-            if fresh or _PR_CACHE_TS == 0.0:
-                _PR_CACHE_UNITS = fresh
-            _PR_CACHE_TS = time.monotonic()
-        if unit_id in _PR_CACHE_UNITS:
-            return True
+    if unit_id in fetch_claimed_units_cached(upstream_repo=upstream_repo, ttl_s=ttl_s):
+        return True
     return desk_row_has_pr(unit_id) if check_desk else False
 
 
@@ -249,6 +259,9 @@ def run_race(
     events = EventLog(cfg.runs_dir / "events.jsonl")
     ledger_lock = threading.Lock()
     ledger = Ledger(cfg.ledger_path)
+    recov = ledger.recover_stale_units()
+    if recov["submit_recovered"] or recov["active_recovered"]:
+        print(f"[race] crash-recovery: {recov['submit_recovered']} pending submit(s), {recov['active_recovered']} stale active unit(s)", flush=True)
     retry_tracker = SolverRetryTracker(cfg.root / "solvers")
     fleet_health = FleetHealth()
     seen_board_ids: set[str] = set()
@@ -395,6 +408,12 @@ def run_race(
                         continue
 
                     # Hand off to FastFirst Lean queue (smallest proof first) without blocking solver slot
+                    # Shipping trick: fire non-blocking async lease claim at proof-ready time so rivals can't steal while Lean checks
+                    if submit and not standalone_lean and solve_ahead and is_live_board:
+                        threading.Thread(
+                            target=lambda u=unit_id: bridge.next_unit(proof_of=u),
+                            daemon=True,
+                        ).start()
                     with ledger_lock:
                         ledger.upsert_unit(
                             unit_id,
@@ -622,7 +641,7 @@ def run_race(
                     })
 
             board = fetch_board(board_source)
-            claimed = fetch_claimed_units() if (skip_claimed and is_live_board) else set()
+            claimed = fetch_claimed_units_cached() if (skip_claimed and is_live_board) else set()
             with ledger_lock:
                 done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
 

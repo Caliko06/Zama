@@ -793,6 +793,51 @@ class TestAutonomousFramework(unittest.TestCase):
                     else:
                         os.environ[k] = v
 
+    def test_crash_recovery_and_async_lease_reuse(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            led = Ledger(tdp / "led.sqlite")
+            lp = tdp / "p.lean"
+            lp.write_text("import Mathlib\n", encoding="utf-8")
+            led.upsert_unit("L-c-1", state="VERIFYING", solver="value6", lean_path=str(lp))
+            led.upsert_unit("L-c-2", state="SUBMITTING", solver="value6", lean_path=str(lp))
+            rec = led.recover_stale_units()
+            self.assertEqual(rec, {"submit_recovered": 1, "active_recovered": 1})
+            self.assertEqual(led.get_unit("L-c-1")["state"], "DISCOVERED")
+            self.assertEqual(led.get_unit("L-c-2")["state"], "VERIFIED_PENDING_SUBMIT")
+            self.assertEqual([u["unit_id"] for u in led.pending_submit_units()], ["L-c-2"])
+            led.close()
+
+            # Async lease reuse: when .pnp/held/<uid>.json exists, submit_ahead skips `next --proof-of`
+            fake_repo = tdp / "repo"
+            held = fake_repo / ".pnp" / "held"
+            held.mkdir(parents=True)
+            (held / "L-meta-55.json").write_text("{}", encoding="utf-8")
+            bridge = UpstreamBridge(fake_repo)
+            cmds: list[list[str]] = []
+            bridge._run = lambda args, timeout_s=300: (cmds.append(args), CommandResult(0, "PR opened", "", 0.02))[1]  # type: ignore[method-assign]
+            res = bridge.submit_ahead("L-meta-55", lp)
+            self.assertEqual(res.rc, 0)
+            self.assertEqual(len(cmds), 1)
+            self.assertEqual(cmds[0][:2], ["submit", "L-meta-55"])
+
+    def test_stop_supervisor_when_idle(self) -> None:
+        from zama_core.watch import stop_supervisor
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            old = os.environ.get("ZAMA_RUNS_DIR")
+            try:
+                os.environ["ZAMA_RUNS_DIR"] = str(Path(td) / "runs")
+                ok, msg = stop_supervisor(load_config(ROOT))
+                self.assertFalse(ok)
+                self.assertIn("not running", msg)
+            finally:
+                if old is None:
+                    os.environ.pop("ZAMA_RUNS_DIR", None)
+                else:
+                    os.environ["ZAMA_RUNS_DIR"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -261,6 +261,8 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         v_hr, s_hr = _throughput_last_hour(ledger)
         recent_receipts = ledger.recent(8)
         sql_units = ledger.recent_units(done_window_s=DONE_TTL_SECS, limit=30)
+        zerodays = len(ledger.list_waves("ZERODAY"))
+        nodes = ledger.list_nodes()
     finally:
         ledger.close()
     raw_events = _read_recent_events(cfg.runs_dir / "events.jsonl", limit=200)
@@ -285,6 +287,8 @@ def collect_snapshot(cfg: Config) -> dict[str, Any]:
         "events": events,
         "recent_receipts": recent_receipts,
         "pids": pids,
+        "zerodays": zerodays,
+        "nodes": nodes,
     }
 
 
@@ -298,13 +302,18 @@ def render_snapshot_text(cfg: Config) -> str:
         f"{k}:{'UP' if v.get('pid') else 'DOWN'}" for k, v in snap["pids"].items()
     ) or "manual"
     stealth_tag = "STEALTH:ON" if snap["stealth"] else "LIVE"
+    fleet_str = " ".join(
+        f"{n['name']}:{'UP' if n.get('healthy') else 'COOL'}" for n in snap.get("nodes", [])
+    ) or "local"
     lines = [
         (
             f"ZAMA SHIPPING [{snap['time']}] [{stealth_tag}]  solvers={snap['solvers']}+{snap['auto_routes']}  "
-            f"active={len(snap['active'])}  verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}"
+            f"active={len(snap['active'])}  zerodays={snap.get('zerodays', 0)}  "
+            f"verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}"
         ),
         (
-            f"HOST load={sys_info['load1']}/{sys_info['cpus']}cpu  lean={sys_info['lean_procs']}  daemons=[{daemons}]"
+            f"HOST load={sys_info['load1']}/{sys_info['cpus']}cpu  lean={sys_info['lean_procs']}  "
+            f"fleet=[{fleet_str}]  daemons=[{daemons}]"
         ),
         "-" * 92,
         (

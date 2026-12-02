@@ -198,8 +198,18 @@ class UpstreamBridge:
                 break
         return res
 
+    def has_local_lease(self, unit_id: str) -> bool:
+        """Return True if tools/pnp.sh already holds a local lease receipt for unit_id."""
+        held_dir = self.pnp_repo / ".pnp" / "held"
+        return (held_dir / f"{unit_id}.json").is_file() or (held_dir / f"{unit_id}.sent.json").is_file()
+
     def submit_ahead(self, unit_id: str, lean_file: Path, timeout_s: int = 120) -> CommandResult:
-        """Solve-ahead submit: lease with `next --proof-of` only after Lean passes; fallback to `--unleased`."""
+        """Solve-ahead submit: reuse async lease if already held, else `next --proof-of`, fallback `--unleased`."""
+        if self.has_local_lease(unit_id):
+            res = self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
+            if res.rc == 0:
+                return res
+            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
         _row, lease_res = self.next_unit(proof_of=unit_id)
         if lease_res.rc == 0:
             return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)

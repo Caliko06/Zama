@@ -103,6 +103,8 @@ class ManagedProc:
     proc: subprocess.Popen[str] | None = None
     restarts: int = 0
     last_start: float = 0.0
+    next_restart_at: float = 0.0
+    backoff_s: float = 0.0
 
 
 class Supervisor:
@@ -159,11 +161,14 @@ class Supervisor:
     def start_all(self) -> None:
         log_dir = self.cfg.runs_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
+        now = time.monotonic()
         for m in self.managed:
             if m.proc is None or m.proc.poll() is not None:
+                if now < m.next_restart_at:
+                    continue
                 log_f = (log_dir / f"{m.name}.log").open("a", encoding="utf-8")
                 m.proc = subprocess.Popen(m.cmd, cwd=str(self.cfg.root), stdout=log_f, stderr=subprocess.STDOUT, text=True)
-                m.last_start = time.monotonic()
+                m.last_start = now
                 self.events.emit(
                     worker="sup",
                     unit_id=m.name,
@@ -175,17 +180,25 @@ class Supervisor:
         self._write_pids()
 
     def tick(self) -> None:
+        now = time.monotonic()
         for m in self.managed:
             if m.proc is not None and m.proc.poll() is not None:
                 rc = m.proc.returncode
                 m.restarts += 1
+                uptime = now - m.last_start
+                # Exponential backoff (1s -> 2s -> 4s ... max 30s) if child crash-loops (<10s uptime)
+                if uptime < 10.0:
+                    m.backoff_s = min(30.0, max(1.0, m.backoff_s * 2.0))
+                else:
+                    m.backoff_s = 0.0
+                m.next_restart_at = now + m.backoff_s
                 self.events.emit(
                     worker="sup",
                     unit_id=m.name,
                     solver="watchdog",
                     phase="watch",
                     status="restarting",
-                    detail=f"exited rc={rc}, restart #{m.restarts}",
+                    detail=f"exited rc={rc}, restart #{m.restarts} backoff={m.backoff_s:.0f}s",
                 )
                 m.proc = None
         self.start_all()
@@ -317,3 +330,28 @@ def ensure_supervisor_running(
             break
         time.sleep(0.05)
     return True
+
+
+def stop_supervisor(cfg: Config, *, timeout_s: float = 5.0) -> tuple[bool, str]:
+    """Gracefully stop the running single-instance Supervisor via PID in runs/.supervisor.lock."""
+    lock_path = cfg.runs_dir / ".supervisor.lock"
+    if not is_supervisor_running(cfg):
+        return False, "supervisor not running"
+    try:
+        pid = int(lock_path.read_text(encoding="utf-8").strip())
+    except Exception:
+        return False, f"invalid lockfile {lock_path}"
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False, f"pid {pid} already gone"
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if not is_supervisor_running(cfg):
+            return True, f"stopped supervisor pid={pid}"
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return True, f"force-stopped supervisor pid={pid}"

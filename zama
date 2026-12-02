@@ -23,7 +23,7 @@ from zama_core.runner import process_row, run_loop
 from zama_core.tui import render_snapshot_text, run_tui
 from zama_core.upstream import UpstreamBridge, prelint_lean
 from zama_core.vigia import is_stealth, run_vigia, set_stealth
-from zama_core.watch import Supervisor, ensure_supervisor_running, guard_lean_processes, is_supervisor_running
+from zama_core.watch import Supervisor, ensure_supervisor_running, guard_lean_processes, is_supervisor_running, stop_supervisor
 
 
 def cmd_init(_args: argparse.Namespace) -> int:
@@ -338,6 +338,13 @@ def cmd_ship(args: argparse.Namespace) -> int:
 
 
 
+def cmd_stop(_args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    ok, msg = stop_supervisor(cfg)
+    print(f"[zama] {msg}")
+    return 0 if ok or "not running" in msg else 1
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     import subprocess
     script = ROOT / "benchmarks" / "bench_value6.py"
@@ -466,6 +473,8 @@ def main() -> int:
     shp.add_argument("--detach", action="store_true", help="Start supervised stack in background without opening TUI")
     shp.add_argument("--snapshot", action="store_true", help="Print one snapshot and exit cleanly")
     shp.set_defaults(func=cmd_ship)
+
+    sub.add_parser("stop", help="Gracefully stop the background Zama supervisor and its workers").set_defaults(func=cmd_stop)
 
     bp = sub.add_parser("bench", help="Run reproducible value6 (HasCircuitSize 6) benchmark")
     bp.add_argument("--limit", type=int, default=0, help="Run first N units (0 = all 10)")
