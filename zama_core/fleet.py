@@ -22,15 +22,24 @@ class FleetNode:
     def is_local(self) -> bool:
         return self.target == "local"
 
+    def _mux_opts(self) -> list[str]:
+        return [
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=5",
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPath=/tmp/zama_ssh_%C",
+            "-o", "ControlPersist=300",
+        ]
+
     def ssh_args(self) -> list[str]:
-        args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+        args = ["ssh", *self._mux_opts()]
         if self.port != 22:
             args += ["-p", str(self.port)]
         args.append(self.target)
         return args
 
     def scp_args(self) -> list[str]:
-        args = ["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+        args = ["scp", "-q", *self._mux_opts()]
         if self.port != 22:
             args += ["-P", str(self.port)]
         return args
@@ -94,6 +103,32 @@ def select_node(nodes: list[FleetNode], unit_id: str) -> FleetNode:
     return ring[digest % len(ring)]
 
 
+
+
+class FleetHealth:
+    """Tracks temporary cooldowns for unresponsive SSH nodes so workers never stall on dead hosts."""
+
+    def __init__(self, cooldown_s: float = 60.0) -> None:
+        self.cooldown_s = cooldown_s
+        self._down_until: dict[str, float] = {}
+
+    def mark_down(self, node: FleetNode, now: float | None = None) -> None:
+        if node.is_local:
+            return
+        ts = time.monotonic() if now is None else now
+        self._down_until[node.target] = ts + self.cooldown_s
+
+    def is_healthy(self, node: FleetNode, now: float | None = None) -> bool:
+        if node.is_local:
+            return True
+        ts = time.monotonic() if now is None else now
+        return ts >= self._down_until.get(node.target, 0.0)
+
+    def select_healthy_node(self, nodes: list[FleetNode], unit_id: str, now: float | None = None) -> FleetNode:
+        healthy = [n for n in nodes if self.is_healthy(n, now=now)]
+        return select_node(healthy or nodes, unit_id)
+
+
 def probe_node(node: FleetNode, timeout_s: int = 6) -> tuple[bool, str]:
     if node.is_local:
         try:
@@ -148,3 +183,8 @@ def run_remote_solver(
         return SolveResult(True, solver_name, local_dst, elapsed, proc.stdout, proc.stderr)
     except Exception:
         return None
+    finally:
+        try:
+            subprocess.run([*node.ssh_args(), f"rm -rf {remote_tmp}"], capture_output=True, timeout=5)
+        except Exception:
+            pass

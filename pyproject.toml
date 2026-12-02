@@ -39,6 +39,9 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.scripts]
+zama = "zama_core.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/Caliko06/Zama"
 Repository = "https://github.com/Caliko06/Zama"

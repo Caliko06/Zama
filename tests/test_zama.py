@@ -435,5 +435,34 @@ class TestValue6Solver(unittest.TestCase):
             self.assertIn("value6", [s.name for s in reg.match(row)], row["id"])
 
 
+
+
+class TestBoardCoverageAndFleetHealth(unittest.TestCase):
+    def test_foud6_and_notcover6_match_board_titles(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        r_foud = {"id": "L-meta-124621", "title": "Six-by-six table 1162322361 needs exactly VALUE AND/OR/NOT gates with at most one NOT"}
+        r_nc6 = {"id": "L-lib-1", "title": "It is false that: Six-bit table with low word 12 and high word 34 has an exact cover by at most 5 axis-aligned subcubes"}
+        self.assertIn("foud6", [s.name for s in reg.match(r_foud)])
+        self.assertIn("notcover6", [s.name for s in reg.match(r_nc6)])
+
+    def test_auto_waves_caret_regex_matches_hydrated_multiline_row(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            aw = Path(td) / "auto_waves.json"
+            aw.write_text(json.dumps([{"solver": "value6", "match_regex": r"^Custom anchored title \d+"}]), encoding="utf-8")
+            reg = SolverRegistry(ROOT / "solvers", auto_waves_path=aw)
+            row = {"template": "some Lean expr", "title": "Custom anchored title 42"}
+            self.assertIn("value6", [s.name for s in reg.match(row)])
+
+    def test_fleet_health_skips_down_node_during_cooldown(self) -> None:
+        from zama_core.fleet import FleetHealth, FleetNode
+        local = FleetNode("local", "local", weight=1)
+        remote = FleetNode("pod", "root@pod", weight=10)
+        fh = FleetHealth(cooldown_s=60.0)
+        fh.mark_down(remote, now=100.0)
+        chosen = fh.select_healthy_node([local, remote], "L-meta-125881", now=110.0)
+        self.assertEqual(chosen.name, "local")
+        self.assertTrue(fh.is_healthy(remote, now=161.0))
+
+
 if __name__ == "__main__":
     unittest.main()

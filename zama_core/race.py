@@ -102,7 +102,7 @@ def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int
     """Return unit IDs that already have an OPEN or MERGED PR on the upstream proofs repo."""
     try:
         proc = subprocess.run(
-            ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "200", "--json", "title,state"],
+            ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "500", "--json", "title,state"],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -391,7 +391,7 @@ def run_race(
 
             # Prioritize freshly dropped units and lowest value_max (easiest first)
             fresh_set = set(fresh_ids)
-            candidates.sort(key=lambda r: (0 if row_unit_id(r) in fresh_set else 1, int(r.get("value_max") or r.get("vmax") or 999)))
+            candidates.sort(key=lambda r: (0 if row_unit_id(r) in fresh_set else 1, -int(r.get("points") or r.get("weight") or 0), int(r.get("value_max") or r.get("vmax") or 999)))
 
             if burst_claim > 0 and submit and fresh_ids and not standalone_lean:
                 for uid in fresh_ids[:burst_claim]:

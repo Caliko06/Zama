@@ -23,7 +23,7 @@ class SolverSpec:
 
     def matches(self, row: dict[str, Any]) -> bool:
         blob = row_statement_text(row)
-        return re.search(self.match_regex, blob, re.DOTALL) is not None
+        return re.search(self.match_regex, blob, re.DOTALL | re.MULTILINE) is not None
 
 
 @dataclass
@@ -109,7 +109,7 @@ class SolverRegistry:
                 if spec.name in seen:
                     continue
                 try:
-                    if re.search(rx, blob, re.DOTALL):
+                    if re.search(rx, blob, re.DOTALL | re.MULTILINE):
                         matched.append(spec)
                         seen.add(spec.name)
                 except re.error:
