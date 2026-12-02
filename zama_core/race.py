@@ -164,6 +164,48 @@ def _already_solved_units(ledger: Ledger) -> set[str]:
     return {str(r["unit_id"]) for r in rows}
 
 
+
+
+class SolverRetryTracker:
+    """Tracks solver-failed units and automatically re-queues them when a solver's files update on disk."""
+
+    def __init__(self, solvers_dir: Path) -> None:
+        self.solvers_dir = solvers_dir
+        self._mtimes: dict[str, float] = {}
+        self._failed: dict[str, set[str]] = {}
+
+    def _solver_mtime(self, solver_name: str) -> float:
+        d = self.solvers_dir / solver_name
+        if not d.is_dir():
+            return 0.0
+        mt = 0.0
+        for p in d.rglob("*"):
+            if p.is_file() and p.suffix in {".py", ".c", ".cpp", ".json"}:
+                try:
+                    mt = max(mt, p.stat().st_mtime)
+                except OSError:
+                    pass
+        return mt
+
+    def record_failure(self, solver_name: str, unit_id: str) -> None:
+        if solver_name not in self._mtimes:
+            self._mtimes[solver_name] = self._solver_mtime(solver_name)
+        self._failed.setdefault(solver_name, set()).add(unit_id)
+
+    def pop_retryable(self) -> list[str]:
+        retry: list[str] = []
+        for sname, uids in list(self._failed.items()):
+            if not uids:
+                continue
+            cur = self._solver_mtime(sname)
+            prev = self._mtimes.get(sname, cur)
+            self._mtimes[sname] = cur
+            if cur > prev:
+                retry.extend(sorted(uids))
+                uids.clear()
+        return retry
+
+
 def run_race(
     cfg: Config,
     *,
@@ -371,6 +413,8 @@ def run_race(
                 continue
 
             registry.reload()
+            for r_uid in retry_tracker.pop_retryable():
+                done.discard(r_uid)
             board = fetch_board(board_source)
             claimed = fetch_claimed_units() if (skip_claimed and not (board_source and Path(board_source).is_file())) else set()
             with ledger_lock:

@@ -212,6 +212,47 @@ def probe_wave(
     return False, f"no existing solver cracked wave {wh} ({len(rows)} open)"
 
 
+
+
+def _solvers_max_mtime(solvers_dir: Path) -> float:
+    mt = 0.0
+    if not solvers_dir.is_dir():
+        return mt
+    for p in solvers_dir.rglob("*"):
+        if p.is_file() and p.suffix in {".py", ".c", ".cpp", ".json"}:
+            try:
+                mt = max(mt, p.stat().st_mtime)
+            except OSError:
+                pass
+    return mt
+
+
+def record_zeroday_wave(cfg: Config, whash: str, rows: list[dict[str, Any]], reason: str) -> Path | None:
+    """Append high-volume uncovered waves to runs/zeroday_queue.jsonl and trigger optional ZAMA_ZERODAY_HOOK."""
+    if len(rows) < 5:
+        return None
+    qpath = cfg.runs_dir / "zeroday_queue.jsonl"
+    qpath.parent.mkdir(parents=True, exist_ok=True)
+    sample = rows[0]
+    rec = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "wave_hash": whash,
+        "count": len(rows),
+        "sample_id": row_unit_id(sample),
+        "title": str(sample.get("title") or "")[:200],
+        "reason": reason,
+    }
+    with qpath.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + "\n")
+    hook = os.environ.get("ZAMA_ZERODAY_HOOK", "").strip()
+    if hook:
+        try:
+            subprocess.Popen(f"{hook} {qpath}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+    return qpath
+
+
 def run_autoprobe(
     cfg: Config,
     *,
@@ -223,8 +264,15 @@ def run_autoprobe(
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     events = EventLog(cfg.runs_dir / "events.jsonl")
     seen: set[str] = set()
+    last_solvers_mt = _solvers_max_mtime(cfg.root / "solvers")
 
     while True:
+        cur_mt = _solvers_max_mtime(cfg.root / "solvers")
+        if cur_mt > last_solvers_mt:
+            if seen:
+                print(f"[autoprobe] solver files updated -> evicting {len(seen)} cached wave(s) for re-probe", flush=True)
+                seen.clear()
+            last_solvers_mt = cur_mt
         reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
         board = fetch_board(board_source)
         unknowns = find_unknown_families(reg, board, min_open=min_open)

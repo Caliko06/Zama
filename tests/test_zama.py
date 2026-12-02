@@ -460,6 +460,35 @@ class TestBoardCoverageAndFleetHealth(unittest.TestCase):
             row = {"template": "some Lean expr", "title": "Custom anchored title 42"}
             self.assertIn("value6", [s.name for s in reg.match(row)])
 
+
+    def test_solver_retry_tracker_and_zeroday_queue(self) -> None:
+        from zama_core.autoprobe import record_zeroday_wave
+        from zama_core.race import SolverRetryTracker
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            sdir = tdp / "solvers" / "demo"
+            sdir.mkdir(parents=True)
+            sp = sdir / "solve.py"
+            sp.write_text("# v1\n", encoding="utf-8")
+            tr = SolverRetryTracker(tdp / "solvers")
+            tr.record_failure("demo", "L-meta-999")
+            self.assertEqual(tr.pop_retryable(), [])
+            # Advance mtime to simulate solver update
+            import os
+            st = sp.stat()
+            os.utime(sp, (st.st_atime + 10, st.st_mtime + 10))
+            self.assertEqual(tr.pop_retryable(), ["L-meta-999"])
+
+            cfg = load_config(tdp)
+            rows = [{"id": f"L-meta-{i}", "title": f"Wave X {i}"} for i in range(5)]
+            qp = record_zeroday_wave(cfg, "deadbeef", rows, "no_solver_verified")
+            self.assertIsNotNone(qp)
+            self.assertTrue(qp.is_file())
+            entry = json.loads(qp.read_text(encoding="utf-8").strip())
+            self.assertEqual(entry["wave_hash"], "deadbeef")
+            self.assertEqual(entry["count"], 5)
+
     def test_fleet_health_skips_down_node_during_cooldown(self) -> None:
         from zama_core.fleet import FleetHealth, FleetNode
         local = FleetNode("local", "local", weight=1)
