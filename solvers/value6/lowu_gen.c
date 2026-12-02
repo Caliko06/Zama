@@ -544,13 +544,13 @@ int main(int argc, char **argv) {
             for (int i = 0; i < nrf; i++) { rfZ[i] = NODES[idxs[i]].Z; rfL[i] = NODES[idxs[i]].L; }
 
             int max_try = target_L - 1;
-            if (max_try > 8) max_try = 8;
+            if (max_try > 10) max_try = 10;
             int best_k = -1, flip = 0, npts = 0, pts[32];
             uint64_t mask = 0;
             Trace tr; tr_init(&tr);
             for (int k = max_try; k >= 5; k--) {
                 Trace tr_try; tr_init(&tr_try);
-                if (prove_Z(Z, T, k, rfZ, rfL, nrf, 1, 25000, 350.0, &flip, &mask, pts, &npts, &tr_try)) {
+                if (prove_Z(Z, T, k, rfZ, rfL, nrf, 1, 35000, 450.0, &flip, &mask, pts, &npts, &tr_try)) {
                     best_k = k; tr = tr_try; break;
                 }
             }
@@ -604,22 +604,59 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Step 2: Combine all proven dim-5 subcubes (sorted by L desc) to prove root LowU(FULL64, T, target_L) */
+    /* Step 1.5: 1-point Z33 extensions: for each best dim-5 subcube Z (x_v=b, L=L5),
+     * any single point p outside Z where T(p) != T(p ^ (1<<v)) yields LowU(Z | {p}, L5 + 1)
+     * in 0.0 ms with 0 trace tags (rootFail at depth 0)! */
     for (int i = 0; i < ndim5; i++)
         for (int j = i + 1; j < ndim5; j++)
             if (NODES[dim5_idxs[j]].L > NODES[dim5_idxs[i]].L) { int t = dim5_idxs[i]; dim5_idxs[i] = dim5_idxs[j]; dim5_idxs[j] = t; }
-    int nrf = ndim5 > 12 ? 12 : ndim5;
-    uint64_t rfZ[12]; int rfL[12];
-    for (int i = 0; i < nrf; i++) { rfZ[i] = NODES[dim5_idxs[i]].Z; rfL[i] = NODES[dim5_idxs[i]].L; }
+
+    int root_idxs[31], nrf = 0;
+    int best5L = ndim5 ? NODES[dim5_idxs[0]].L : 0;
+    for (int i = 0; i < ndim5 && nrf < 16; i++) {
+        int d5i = dim5_idxs[i];
+        if (NODES[d5i].L < best5L) break;
+        uint64_t Z5 = NODES[d5i].Z;
+        int L5 = NODES[d5i].L;
+        /* Find which variable v is fixed on Z5 */
+        int fv = -1;
+        for (int v = 0; v < 6; v++) if (trivW(Z5, VARTABS[v])) { fv = v; break; }
+        if (fv < 0) continue;
+        int added = 0;
+        for (int p = 0; p < 64 && added < 5 && nrf < 16 && NNODES < 508; p++) {
+            if ((Z5 >> p) & 1ULL) continue;
+            int q = p ^ (1 << fv);
+            if (((T >> p) & 1ULL) == ((T >> q) & 1ULL)) continue;
+            uint64_t Z33 = Z5 | (1ULL << p);
+            uint64_t rZ1[1] = { Z5 }; int rL1[1] = { L5 };
+            int fl = 0, np = 0, pts[32]; uint64_t msk = 0;
+            if (prove_Z(Z33, T, L5, rZ1, rL1, 1, 0, 0, 20.0, &fl, &msk, pts, &np, NULL)) {
+                int zidx = NNODES++;
+                Node *nd = &NODES[zidx];
+                memset(nd, 0, sizeof(*nd));
+                nd->Z = Z33; nd->dim = 6; nd->L = L5 + 1; nd->k = L5;
+                nd->flip = fl; nd->mask = msk; nd->npts = np;
+                memcpy(nd->pts, pts, sizeof(int) * np);
+                nd->nrf = 1; nd->rf_idx[0] = d5i;
+                nd->use_trace = 0;
+                root_idxs[nrf++] = zidx;
+                added++;
+            }
+        }
+    }
+    for (int i = 0; i < ndim5 && nrf < 24; i++) root_idxs[nrf++] = dim5_idxs[i];
+
+    uint64_t rfZ[24]; int rfL[24];
+    for (int i = 0; i < nrf; i++) { rfZ[i] = NODES[root_idxs[i]].Z; rfL[i] = NODES[root_idxs[i]].L; }
 
     int rflip = 0, rnpts = 0, rpts[32]; uint64_t rmask = 0;
     Trace rtr; tr_init(&rtr);
     double rem_ms = total_ms - (now_ms() - t_start);
     if (rem_ms < 500.0) rem_ms = 500.0;
-    int ok = prove_Z(FULL64, T, target_L - 1, rfZ, rfL, nrf, 1, 50000, rem_ms, &rflip, &rmask, rpts, &rnpts, &rtr);
+    int ok = prove_Z(FULL64, T, target_L - 1, rfZ, rfL, nrf, 1, 90000, rem_ms, &rflip, &rmask, rpts, &rnpts, &rtr);
     if (!ok) {
         printf("{\"ok\":false,\"L\":%d,\"ms\":%.1f,\"ndim5\":%d,\"best5\":%d}\n",
-               target_L, now_ms() - t_start, ndim5, ndim5 ? NODES[dim5_idxs[0]].L : 0);
+               target_L, now_ms() - t_start, ndim5, best5L);
         return 1;
     }
 
@@ -630,8 +667,8 @@ int main(int argc, char **argv) {
     root.nrf = nrf;
     for (int i = 0; i < 512; i++) emit_map[i] = -1;
     for (int i = 0; i < nrf; i++) {
-        collect_deps(dim5_idxs[i]);
-        root.rf_idx[i] = emit_map[dim5_idxs[i]];
+        collect_deps(root_idxs[i]);
+        root.rf_idx[i] = emit_map[root_idxs[i]];
     }
     root.use_trace = 1; root.tr = rtr;
 
