@@ -1,42 +1,39 @@
-# Zama — Autonomous Lean 4 Proof Engine & Autopilot for pequalnp.com (P vs NP)
+# Zama: deterministic Lean 4 proof engine for pequalnp.com circuit-complexity theorems
 
 [![CI](https://github.com/Caliko06/Zama/actions/workflows/ci.yml/badge.svg)](https://github.com/Caliko06/Zama/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Caliko06/Zama?sort=semver)](https://github.com/Caliko06/Zama/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![Lean 4](https://img.shields.io/badge/Lean-4-5C4EE5.svg)](https://lean-lang.org/)
-[![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
 
-**Zama automatically finds, proves, verifies, and submits Lean 4 mathematical proofs to [pequalnp.com](https://pequalnp.com) (the open collaborative P vs NP project) — running unattended all night at $0 in AI token cost.**
+**Zama solves small, machine-checkable Boolean circuit theorems from [pequalnp.com](https://pequalnp.com), proves them in Lean 4, checks them with the Lean kernel on your machine, and opens the pull request, without an LLM in the loop.**
 
-Instead of paying an LLM to guess Lean 4 tactics one theorem at a time, Zama pairs **12 native C/C++20 and Python circuit-complexity solvers** with **reusable Lean 4 proof templates**, checks every proof locally with the official Lean 4 kernel, prevents duplicate GitHub PRs, and only wakes an optional AI model (`Ollama`, `OpenAI`, `Claude`, or `Codex`) when a genuinely new theorem family appears.
+## What Zama is (and is not)
 
----
+[pequalnp.com](https://pequalnp.com) is an open, collaborative attack on circuit lower bounds related to P vs NP. Its desk splits the work into thousands of small Lean 4 *units*: "this 6-input function needs exactly k AND/OR/NOT gates", "no circuit of at most k gates computes this 5x5 table", and so on. Each accepted proof is merged into [`open-goat/pequalnp-proofs`](https://github.com/open-goat/pequalnp-proofs) and earns points.
 
-## What Is Zama and What Does It Do?
+- **Zama is** an exact-synthesis and certificate engine for those units: native C/C++ search (iterative deepening, CGP, frontier BFS, SAT where useful) finds the optimal circuit and the lower-bound certificate, a family template turns it into a Lean 4 file, and the official checker (`tools/pnp.sh check`) must accept it before anything is sent.
+- **Zama is not** a proof of P vs NP, and it does not prove arbitrary theorems. It covers the theorem families it has a solver for (17 today, listed below); everything else is skipped, never guessed.
+- **No AI is required.** Every solver is deterministic and runs offline at $0. An LLM adapter exists only as an optional helper for drafting a solver when a new family appears.
 
-[pequalnp.com](https://pequalnp.com) breaks P vs NP Boolean circuit lower-bound research into small, independently verifiable Lean 4 theorems. Contributors earn merges by submitting valid Lean 4 proofs via GitHub pull requests.
+## How a unit flows
 
-**Zama automates the entire loop from open problem to merged PR:**
+```text
+desk board ──▶ match a solver ──▶ solve (C/C++) ──▶ emit .lean ──▶ prelint ──▶ Lean kernel check ──▶ PR
+                     │ no match: skip                 │ fail: record, never send
+                     └─ desk gate: skip units already proved, reserved or with an open PR
+```
 
-1. **Scans the live board** on `pequalnp.com` and skips any theorem that already has an open or merged PR on GitHub.
-2. **Proves theorems in milliseconds (0 tokens)** using deterministic C/C++20 solvers and pre-verified Lean 4 proof templates (`value6`, `value7`, `foud6`, `sixl`, `notcover6`, and 7 more).
-3. **Auto-adapts to new waves** by probing newly dropped theorem families against existing solvers and hot-registering matches without restarting.
-4. **Verifies every proof locally** with a 0.1 ms linter (`< 512 KiB`, no `sorry`, no `native_decide`, exact theorem signature) followed by the official Lean 4 kernel (`tools/pnp.sh`).
-5. **Submits clean PRs & stays alive all night** using `flock` single-instance supervision, `caffeinate` on macOS, automatic `.git/index.lock` / hung-worker recovery, and an optional live terminal dashboard.
+Details, failure modes and debug commands: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
----
+## Measured, reproducible
 
-## Why Zama? (Mechanical Solvers First, AI Second)
-
-| Capability | Pure LLM Agent | Zama |
+| What | Result | Evidence |
 |---|---|---|
-| **Speed on 10 hard 6-input circuit theorems** | Minutes to timeouts | **10.6 s total** (47.2× faster than SAT baseline) |
-| **Token cost on known theorem families** | High (every theorem = new prompt) | **$0 / 0 tokens** (native C/C++20 + Lean templates) |
-| **Proof correctness** | Often fails Lean type-checking | **100% locally Lean 4 kernel-verified** before PR |
-| **Duplicate PRs** | Common under parallel runs | **Blocked** by two-gate live GitHub + desk guard |
-| **Overnight unattended runs** | Stalls on locks, sleep, or rate limits | **Self-healing** (`stuckguard`, `caffeinate`, `launchd`/`systemd`) |
-| **AI provider lock-in** | Tied to one vendor | **Optional & model-agnostic** (`Ollama`, `OpenAI`, `Claude`, `Codex`) |
+| 10 `value6` units (exact 6-input circuit size) | 10/10 solved and pre-linted in **12.0 s** vs **501.1 s** for the SAT baseline (0/10), 41.8x | `make bench` on Apple M4, 2026-12-03 |
+| Lean kernel | every proof is checked locally (`lake env lean`) before a PR; typical 10-25 s per unit | `./zama verify --standalone` |
+| Clean clone | build + 54 tests + one full Lean check from a fresh clone | `make verify` |
+| Token cost | 0 tokens for every supported family | no network call besides the desk and GitHub |
 
 ---
 
@@ -139,14 +136,14 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 Reproducible 10-unit benchmark from wave `e2c6b99338` (`benchmarks/corpus_value6.json`):
 
 ```bash
-make bench                                      # solve + pre-lint all 10 units (~10.6s)
+make bench                                      # solve + pre-lint all 10 units (~12 s on Apple M4)
 ./zama bench --lean ../pequalnp-proofs/lean     # also run independent Lean 4 kernel checks
 ```
 
 Measured on Apple M4 against the pre-refactor SAT (`kissat` + unpatched `gen10`) baseline:
 
 - **Solved + pre-linted:** **10/10** (baseline: **0/10**)
-- **Total wall time:** **10.6 s** vs **501.1 s** baseline (**47.2× faster**, and 3.5× faster than Zama v1.2's 37.5 s)
+- **Total wall time:** **12.0 s** vs **501.1 s** baseline (**41.8× faster**, measured 2026-12-03 with another pipeline running; Zama v1.2 took 37.5 s, see `benchmarks/results_value6.json`)
 - **Typical per-unit generation time:** **0.04–0.43 s** on 9 of 10 units via LB-first `lowu_gen` + multi-threaded `cgp6_fast`
 - **Independent Lean 4 kernel checks (`lake env lean`, `rc=0`):** verified on `L-meta-125881` (`16.2 s`), `L-meta-125860` (`11.6 s`), and `L-meta-125861` (`24.9 s`).
 

@@ -19,6 +19,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install the pinned Lean toolchain (inc7 compiles a native helper with leanc)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --no-modify-path --default-toolchain "$(cat solvers/inc7/kool/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
       - name: Compile native C/C++20 solvers
         run: python3 ./zama solvers --build
 
