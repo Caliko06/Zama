@@ -361,7 +361,7 @@ def _is_backlog_hard(row: dict[str, Any], stage_hours: float, now: float | None 
     if stage_hours <= 0:
         return False
     # Gatekeep HARD units and units nobody has touched (no holders, never held): both are
-    # stealth-staged and released in one burst by `python3 -m zama_core.flush --submit`.
+    # stealth-staged and released in one burst by `./zama flush` (watch triggers it by itself).
     untouched = not row.get("held") and not row.get("holders")
     if str(row.get("level") or "").lower() != "hard" and not untouched:
         return False

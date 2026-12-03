@@ -466,7 +466,7 @@ def cmd_flush(args: argparse.Namespace) -> int:
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from zama_core.fleet import RemoteSubmitBridge
     from zama_core.ledger import Receipt
-    from zama_core.race import has_existing_pr
+    from zama_core.race import _DESK_RAW, desk_dead_reason, fetch_unit_detail, has_existing_pr
 
     cfg = load_config(ROOT)
     staged_root = cfg.runs_dir / "staged"
@@ -525,9 +525,11 @@ def cmd_flush(args: argparse.Namespace) -> int:
 
     def _ship_one(idx: int, sdir: Path, m: dict[str, Any]) -> tuple[str, str, str]:
         uid = str(m["unit_id"])
-        if has_existing_pr(uid):
+        fetch_unit_detail(uid)   # /desk/row also says checked / reserved, which the GitHub window misses
+        dead = desk_dead_reason(uid, _DESK_RAW.pop(uid, None))
+        if dead or has_existing_pr(uid):
             shutil.rmtree(sdir, ignore_errors=True)
-            return uid, "pr_exists", "rival PR already exists"
+            return uid, "pr_exists", dead or "rival PR already exists"
         lp = sdir / str(m["lean_name"])
         row = json.loads((sdir / "row.json").read_text(encoding="utf-8")) if (sdir / "row.json").is_file() else {"id": uid}
         br = bridges[idx % len(bridges)]

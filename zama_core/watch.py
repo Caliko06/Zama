@@ -335,7 +335,7 @@ class Supervisor:
         if len(metas) < burst and oldest < hold_s:
             return
         self._flusher = subprocess.Popen(
-            [sys.executable, "-m", "zama_core.flush", "--submit"],
+            [sys.executable, str(self.cfg.root / "zama"), "flush"],
             cwd=str(self.cfg.root),
             stdout=open(self.cfg.runs_dir / "flush.log", "a"),
             stderr=subprocess.STDOUT,
