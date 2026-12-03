@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -42,27 +43,60 @@ def cmd_init(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _elan_has(toolchain: str) -> bool:
+    """True if `toolchain` (e.g. leanprover/lean4:v4.36.0) is installed locally. Never triggers a download."""
+    if not toolchain or not shutil.which("elan"):
+        return False
+    import subprocess
+    out = subprocess.run(["elan", "toolchain", "list"], capture_output=True, text=True).stdout
+    return toolchain.split(":")[-1] in out
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
+    """Hard checks (FAIL -> rc=1) for everything build/verify needs; WARN for optional pieces."""
     cfg = load_config(ROOT)
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     registry = SolverRegistry(ROOT / "solvers")
+    which = lambda b: shutil.which(b) or ""  # noqa: E731
 
+    inc7_tc_file = ROOT / "solvers" / "inc7" / "kool" / "lean-toolchain"
+    inc7_tc = inc7_tc_file.read_text(encoding="utf-8").strip() if inc7_tc_file.is_file() else ""
+    up_tc_file = cfg.pnp_repo / "lean" / "lean-toolchain"
+    up_tc = up_tc_file.read_text(encoding="utf-8").strip() if up_tc_file.is_file() else ""
+    unbuilt = [f"{s.name}:{t.name}" for s in registry.solvers for t in s.build_targets() if not t.is_file()]
+    py_ok = sys.version_info >= (3, 10)
+
+    # (name, level, ok, detail); level FAIL counts toward rc, WARN only prints.
     checks = [
-        ("python3", True, sys.version.split()[0]),
-        ("c++", shutil.which("c++") is not None, shutil.which("c++") or "not found (needed for C++ solvers)"),
-        ("lake", shutil.which("lake") is not None, shutil.which("lake") or "not found (run tools/pnp.sh setup)"),
-        ("gh", shutil.which("gh") is not None, shutil.which("gh") or "not found (needed only for --submit)"),
-        ("upstream", *bridge.is_ready()),
-        ("solvers", len(registry.solvers) > 0, f"{len(registry.solvers)} registered"),
-        ("ai_providers", True, ",".join(cfg.ai_providers) if cfg.ai_providers else "local-solvers"),
-        ("ledger", True, str(cfg.ledger_path)),
+        ("python3", "FAIL", py_ok, sys.version.split()[0] + ("" if py_ok else " (need >=3.10)")),
+        ("cc", "FAIL", bool(which("cc")), which("cc") or "not found (value6/value7/inc7 builds)"),
+        ("c++", "FAIL", bool(which("c++")), which("c++") or "not found (foud6/onerow/sixl builds)"),
+        ("clang++", "FAIL", bool(which("clang++")), which("clang++") or "not found (sixrow build)"),
+        ("elan", "FAIL", bool(which("elan")), which("elan") or "not found (installs Lean toolchains)"),
+        ("lean inc7", "FAIL", _elan_has(inc7_tc), f"{inc7_tc} {'installed' if _elan_has(inc7_tc) else 'MISSING: elan toolchain install ' + inc7_tc}"),
+        ("leanc", "FAIL", bool(which("leanc")), which("leanc") or "not found (inc7 build; ships with elan)"),
+        ("lake", "FAIL", bool(which("lake")), which("lake") or "not found (run tools/pnp.sh setup)"),
+        ("gh", "FAIL", bool(which("gh")), which("gh") or "not found (needed for --submit)"),
+        ("upstream", "FAIL", *bridge.is_ready()),
+        ("lean upstrm", "FAIL", _elan_has(up_tc), f"{up_tc or '<no PNP_REPO/lean/lean-toolchain>'} {'installed' if _elan_has(up_tc) else 'MISSING'}"),
+        ("solvers", "FAIL", len(registry.solvers) > 0 and not unbuilt,
+         f"{len(registry.solvers)} registered" + (f"; unbuilt: {', '.join(unbuilt)} (run make build)" if unbuilt else "; all built")),
+        ("rustc", "WARN", bool(which("rustc")), which("rustc") or "not found (TUI falls back to Python)"),
+        ("onegen", "WARN", Path(os.path.expanduser(os.environ.get("ZAMA_ONEGEN") or "~/pequalnp-auto/pipeline/sol/onegen.py")).is_file(),
+         "external generator for onenot8 (ZAMA_ONEGEN)"),
+        ("t2gen", "WARN", Path(os.path.expanduser(os.environ.get("ZAMA_T2GEN") or "~/Sessions/pnp-10x/fam2/t2/gen_t2.py")).is_file(),
+         "external generator for t2b (ZAMA_T2GEN)"),
+        ("ai_providers", "WARN", True, ",".join(cfg.ai_providers) if cfg.ai_providers else "local-solvers"),
+        ("ledger", "WARN", True, str(cfg.ledger_path)),
     ]
     failed = 0
-    for name, ok, detail in checks:
-        tag = "OK  " if ok else "FAIL"
-        if not ok:
+    for name, level, ok, detail in checks:
+        tag = "OK  " if ok else level
+        if not ok and level == "FAIL":
             failed += 1
         print(f"[{tag}] {name:12s} {detail}")
+    if failed:
+        print(f"doctor: {failed} hard failure(s)")
     return 1 if failed else 0
 
 
@@ -118,11 +152,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     if row:
         from zama_core.autoprobe import check_imports_ok, check_statement_match
-        if not check_imports_ok(lean_path, row):
-            print("[FAIL] imports mismatch vs row['imports']")
+        ok_i, msg_i = check_imports_ok(lean_path, row)
+        if not ok_i:
+            print(f"[FAIL] imports mismatch vs row['imports']: {msg_i}")
             return 1
-        if not check_statement_match(lean_path, row, value_k=getattr(args, "value_k", None)):
-            print("[FAIL] statement mismatch vs row['statement']/row['template']")
+        ok_s, msg_s = check_statement_match(lean_path, row, k=getattr(args, "value_k", None) or 0)
+        if not ok_s:
+            print(f"[FAIL] statement mismatch vs row['statement']/row['template']: {msg_s}")
             return 1
         print("[OK  ] statement & imports match row.json")
 
@@ -267,7 +303,7 @@ def cmd_test_solver(args: argparse.Namespace) -> int:
         return 1
 
     if spec.build:
-        ok_b, msg_b = reg.build_one(spec) if hasattr(reg, "build_one") else (True, "ok")
+        ok_b, msg_b = reg.build_one(spec)
         if not ok_b:
             print(f"[FAIL] build: {msg_b}")
             return 1
@@ -297,11 +333,13 @@ def cmd_test_solver(args: argparse.Namespace) -> int:
             print(f"[FAIL] prelint: {'; '.join(lint.errors[:3])}")
             return 1
         print(f"[OK  ] prelint ({lint.size_bytes} B)")
-        if not check_imports_ok(sres.lean_path, row):
-            print("[FAIL] imports mismatch vs row['imports']")
+        ok_i, msg_i = check_imports_ok(sres.lean_path, row)
+        if not ok_i:
+            print(f"[FAIL] imports mismatch vs row['imports']: {msg_i}")
             return 1
-        if not check_statement_match(sres.lean_path, row, value_k=vk):
-            print("[FAIL] statement mismatch vs row['statement']/row['template']")
+        ok_s, msg_s = check_statement_match(sres.lean_path, row, k=vk or 0)
+        if not ok_s:
+            print(f"[FAIL] statement mismatch vs row['statement']/row['template']: {msg_s}")
             return 1
         print("[OK  ] statement & imports match")
         if args.no_lean:

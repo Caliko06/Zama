@@ -139,22 +139,21 @@ class SolverRegistry:
         matched.sort(key=lambda s: (s.priority, s.name))
         return matched
 
+    def build_one(self, s: SolverSpec) -> tuple[bool, str]:
+        """Run a solver's build command; fail if any declared `-o` target is missing afterwards."""
+        if not s.build:
+            return True, "pure-python (no build needed)"
+        try:
+            proc = subprocess.run(list(s.build), cwd=str(s.directory), capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            return False, f"compiler not found ({exc.filename})"
+        if proc.returncode != 0:
+            return False, proc.stderr.strip() or proc.stdout.strip() or f"rc={proc.returncode}"
+        missing = [str(t.relative_to(s.directory)) for t in s.build_targets() if not t.is_file()]
+        return (False, f"missing outputs: {', '.join(missing)}") if missing else (True, "built")
+
     def build_all(self) -> list[tuple[str, bool, str]]:
-        results: list[tuple[str, bool, str]] = []
-        for s in self.solvers:
-            if not s.build:
-                results.append((s.name, True, "pure-python (no build needed)"))
-                continue
-            proc = subprocess.run(
-                list(s.build),
-                cwd=str(s.directory),
-                capture_output=True,
-                text=True,
-            )
-            ok = proc.returncode == 0
-            msg = "built" if ok else (proc.stderr.strip() or proc.stdout.strip() or f"rc={proc.returncode}")
-            results.append((s.name, ok, msg))
-        return results
+        return [(s.name, *self.build_one(s)) for s in self.solvers]
 
     def build_missing(self) -> list[tuple[str, bool, str]]:
         """Compile only native solvers whose output binary is missing."""

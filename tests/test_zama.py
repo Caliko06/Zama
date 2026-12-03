@@ -872,5 +872,29 @@ class TestAutonomousFramework(unittest.TestCase):
                     os.environ["ZAMA_RUNS_DIR"] = old
 
 
+class TestSolverGateCLI(unittest.TestCase):
+    """`./zama test-solver` must pass a good fixture and FAIL a mismatched statement (tuple-truthiness regression)."""
+
+    def _run(self, row_path: Path) -> "subprocess.CompletedProcess[str]":
+        import subprocess
+        return subprocess.run([sys.executable, str(ROOT / "zama"), "test-solver", "notcover6", "--row", str(row_path), "--no-lean"],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_good_fixture_passes(self) -> None:
+        p = self._run(ROOT / "tests" / "fixtures" / "sample_notcover6.json")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("statement & imports match", p.stdout)
+
+    def test_verify_statement_mismatch_fails(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            lean = Path(td) / "P_bad.lean"
+            lean.write_text("theorem PEqualNP.Outside.bad : True := trivial\n", encoding="utf-8")
+            p = subprocess.run([sys.executable, str(ROOT / "zama"), "verify", "L-fixture-1", str(lean),
+                                "--row", str(ROOT / "tests" / "fixtures" / "sample_notcover6.json")],
+                               capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("statement mismatch", p.stdout)
+
 if __name__ == "__main__":
     unittest.main()

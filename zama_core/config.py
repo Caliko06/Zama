@@ -44,7 +44,9 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 def load_config(root: Path | None = None) -> Config:
     root_dir = (root or Path(__file__).resolve().parent.parent).resolve()
     file_env = _parse_env_file(root_dir / ".env")
-    for env_key in ("ZAMA_SSH_KEY", "ZAMA_SLOTS", "ZAMA_AIR_SLOTS", "ZAMA_STAGE_HOURS"):
+    # Exported so solver subprocesses (which only see os.environ) get the same values as Zama itself.
+    for env_key in ("ZAMA_SSH_KEY", "ZAMA_SLOTS", "ZAMA_AIR_SLOTS", "ZAMA_STAGE_HOURS",
+                    "ZAMA_ONEGEN", "ZAMA_T2GEN", "ZAMA_CLAIMED_FILE"):
         if file_env.get(env_key) and env_key not in os.environ:
             os.environ[env_key] = file_env[env_key]
 
@@ -60,9 +62,12 @@ def load_config(root: Path | None = None) -> Config:
     providers_raw = get("ZAMA_AI_PROVIDERS", "")
     providers = tuple(p.strip().lower() for p in providers_raw.split(",") if p.strip())
 
+    pnp_repo = resolve_path(get("PNP_REPO", "../pequalnp"), "../pequalnp")
+    os.environ.setdefault("PNP_REPO", str(pnp_repo))  # solvers (value7/w7.py) read the Lean toolchain from here
+
     return Config(
         root=root_dir,
-        pnp_repo=resolve_path(get("PNP_REPO", "../pequalnp"), "../pequalnp"),
+        pnp_repo=pnp_repo,
         pnp_handle=get("PNP_HANDLE", ""),
         pnp_model=get("PNP_MODEL", "deterministic") or "deterministic",
         ledger_path=resolve_path(get("ZAMA_LEDGER", "ledger.sqlite"), "ledger.sqlite"),

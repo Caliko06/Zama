@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import json, os, re, subprocess, sys
-GEN = os.path.expanduser("~/Sessions/pnp-10x/fam2/t2/gen_t2.py")
+# External generator (not vendored): set ZAMA_T2GEN in .env. See docs/ARCHITECTURE.md "External deps".
+GEN = os.path.expanduser(os.environ.get("ZAMA_T2GEN") or "~/Sessions/pnp-10x/fam2/t2/gen_t2.py")
 if not os.path.isfile(GEN):
-    print("missing gen_t2.py", file=sys.stderr)
+    print(f"missing external generator {GEN} (set ZAMA_T2GEN)", file=sys.stderr)
     sys.exit(1)
 rj, out = sys.argv[1], sys.argv[2]
 row = json.load(open(rj))

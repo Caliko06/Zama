@@ -76,11 +76,11 @@ fn load_cfg() -> Cfg {
         .or_else(|| {
             std::env::current_exe().ok().and_then(|p| p.parent()?.parent().map(|x| x.to_path_buf()))
         })
-        .unwrap_or_else(|| PathBuf::from("/Users/angeldamian/Zama"));
+        .unwrap_or_else(|| PathBuf::from("."));
     let runs = root.join("runs");
     let envf = load_env_file(&root.join(".env"));
     let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).or_else(|| envf.get(k).cloned()).unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/angeldamian".into());
+    let home = std::env::var("HOME").unwrap_or_default();
     let fleet = get("ZAMA_FLEET");
     let air = fleet
         .split(',')
@@ -88,7 +88,7 @@ fn load_cfg() -> Cfg {
         .find(|t| !t.is_empty() && !t.starts_with("local"))
         .map(|t| t.split(':').next().unwrap_or("").to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "angel1@100.123.252.86".into());
+        .unwrap_or_default(); // no remote node configured -> TUI skips the Air probe
     let mut key = get("ZAMA_SSH_KEY");
     if key.is_empty() { key = format!("{home}/.ssh/id_air"); }
     if key.starts_with("~/") { key = format!("{home}/{}", &key[2..]); }
@@ -414,7 +414,8 @@ fn reason(d: &str) -> String {
         else if l.contains("stop notice") { "GitHub stop notice unreadable" }
         else { "" };
     if !r.is_empty() { return r.to_string() }
-    let s = d.trim().replace(" | ", " ").replace('|', " ").replace("/Users/angeldamian/", "~/");
+    let mut s = d.trim().replace(" | ", " ").replace('|', " ");
+    if let Ok(h) = std::env::var("HOME") { if !h.is_empty() { s = s.replace(&format!("{h}/"), "~/"); } }
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(72).collect()
 }
 

@@ -327,7 +327,7 @@ class _LiveMonitors:
             'type:ISSUE, first:100){ nodes{ ... on PullRequest { number createdAt state title '
             'commits(last:1){nodes{commit{author{name}}}} } } } }'
         )
-        claimed_p = Path.home() / "pequalnp-auto/pipeline/claimed.txt"
+        claimed_p = Path(os.environ.get("ZAMA_CLAIMED_FILE") or "~/pequalnp-auto/pipeline/claimed.txt").expanduser()
         while not self.stop_ev.is_set():
             # Load rivals map if available
             rivals: dict[str, float] = {}

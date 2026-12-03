@@ -86,7 +86,7 @@ def build(L):
         open(b+".lean","w").write(src)
         env=os.environ.copy()
         if "ELAN_TOOLCHAIN" not in env:
-            tc=os.path.expanduser(os.environ.get("PNP_REPO","~/pnp-work2"))+"/lean/lean-toolchain"
+            tc=os.path.expanduser(os.environ.get("PNP_REPO",""))+"/lean/lean-toolchain"
             if os.path.isfile(tc):
                 env["ELAN_TOOLCHAIN"]=open(tc).read().strip()
         p=subprocess.run(["lean",b+".lean","-c",b+".c"],cwd=os.path.join(HERE,"orc"),env=env,capture_output=True,text=True)

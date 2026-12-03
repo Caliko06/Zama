@@ -9,7 +9,11 @@
     "{row}",
     "{out_dir}"
   ],
-  "build": [],
+  "build": [
+    "sh",
+    "-c",
+    "cc -O3 ub7/cgp7.c -o ub7/cgp7 && ELAN_TOOLCHAIN=\"$(cat kool/lean-toolchain)\" leanc -O2 kool/KO.c -o kool/ko"
+  ],
   "priority": 45,
   "timeout_s": 75
 }
