@@ -118,7 +118,7 @@ def run_triage_once(
     by_wave: dict[str, dict[str, Any]] = {}
     covered_count = 0
     for row in board:
-        if reg.match(row) is not None:
+        if reg.match(row):
             covered_count += 1
             continue
         title = str(row.get("title") or "")
