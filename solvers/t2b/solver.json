@@ -1,7 +1,7 @@
 {
   "name": "t2b",
   "family": "t2b",
-  "description": "Table 2 monotone 6-input prove solver (gen_t2)",
+  "description": "Table 2 monotone 6-input prove solver (vendored gen_t2: sa6_dec + v4_gen)",
   "match_regex": "^Table \\d+: for the monotone six-input",
   "command": [
     "python3",
@@ -9,7 +9,11 @@
     "{row}",
     "{out_dir}"
   ],
-  "build": [],
+  "build": [
+    "sh",
+    "-c",
+    "clang -O3 -march=native vendor/minckt.c -o vendor/minckt && clang -O3 -march=native vendor/v4_gen.c -o vendor/v4_gen && clang -O3 -march=native vendor/sa6_dec.c -o vendor/sa6_dec"
+  ],
   "priority": 55,
-  "timeout_s": 90
+  "timeout_s": 150
 }

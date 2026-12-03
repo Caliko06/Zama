@@ -27,8 +27,7 @@ make verify                    # CI-equivalent: clean clone of HEAD -> init, bui
 |---|---|---|---|
 | upstream clone with `tools/pnp.sh` | Lean checks, lease, submit | `PNP_REPO` | doctor FAIL; nothing verifies |
 | `gh` (authenticated) | rival-PR gate, submit | `gh auth login` | doctor FAIL; `--submit` impossible |
-| `onegen.py` (+ its `on8s/` tree) | `solvers/onenot8` | `ZAMA_ONEGEN` | solver exits 1 (`solver_fail`), doctor WARN |
-| `gen_t2.py` (+ `~/pequalnp-auto/gen_dir3.py`, `sa6_dec`) | `solvers/t2b` | `ZAMA_T2GEN` | same |
+| `kissat` on `PATH` | `solvers/onenot8` (witness search), `solvers/foud6ub` (monotone case) | `PATH` | those cases fail (`solver_fail`) |
 | claimed-units file | Python TUI rival map | `ZAMA_CLAIMED_FILE` | TUI shows no rival timestamps |
 | Mac Air fleet (`~/Zama` + clones on the remote) | remote solve/submit lanes | `ZAMA_FLEET`, `ZAMA_AIR_SLOTS`, `ZAMA_SSH_KEY` | local-only operation |
 

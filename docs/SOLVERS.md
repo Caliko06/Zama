@@ -116,11 +116,11 @@ When the desk splits a hard value unit, it posts the two halves as separate unit
 
 ### `t2b`
 - **Units:** "Table T: for the monotone six-input f with table ...", proved.
-- **Method:** the `gen_t2` generator (external, see `docs/ARCHITECTURE.md`).
+- **Method:** `vendor/gen_t2.py`. `sa6_dec` (simulated annealing over monotone circuits, several seeds in parallel) finds the witness circuit, `v4_gen` certifies it, and `gen_dir3`/`leansearch` emit the Lean proof. `sa6_dec` is heavy-tailed: a unit can take longer than the timeout on one seed and seconds on another.
 
 ### `onenot8`
 - **Units:** "At fan-in two, one NOT gate saves nothing on edges ..." (8-vertex edge functions).
-- **Method:** a kissat witness search plus a certificate in the shape of a merged proof (L-meta-51800). The generator is external, see `docs/ARCHITECTURE.md`. Proofs with M=15 need about 15 GB to check, so run one at a time.
+- **Method:** a kissat witness search plus a certificate in the shape of a merged proof (L-meta-51800). The generator is in `vendor/` (`on8s/gen.py` drives `witness.py` and `make.py`, with the merged references in `on8s/refs`); set `ON8_AIR=user@host` to run the witness search on a second Mac. Measured 2026-12-03 on L-meta-59943: with the witness search on a second Mac the private pipeline produced the proof in 277 s; this vendored copy, searching locally only, found no witness within its 284 s budget. Proofs with M=15 need about 15 GB to check, so run one at a time.
 
 ### `twolit`
 - **Units:** "It is false that: The two-lit function of the graph H on N points with mask M on shared wires ..."

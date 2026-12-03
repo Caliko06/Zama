@@ -6,7 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
 [![Lean 4](https://img.shields.io/badge/Lean-4-5C4EE5.svg)](https://lean-lang.org/)
 
-**Zama solves small, machine-checkable Boolean circuit theorems from [pequalnp.com](https://pequalnp.com), proves them in Lean 4, checks them with the Lean kernel on your machine, and opens the pull request, without an LLM in the loop.**
+**Zama is an open-source framework for the Boolean circuit-complexity units of [pequalnp.com](https://pequalnp.com). For each unit it finds the circuit or the lower-bound certificate, writes the Lean 4 proof, checks it with the Lean kernel on your machine and opens the pull request, without an LLM in the loop. It ships 21 solvers; [docs/SOLVERS.md](docs/SOLVERS.md) explains what each one proves, how, which Lean template it uses and how long it takes.**
 
 ## What Zama is (and is not)
 
@@ -126,8 +126,8 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 | `sixrow` | C++17 + Python + Lean | 6×6 monotone one-active-row-and-column value (homomorphic projection + BST DAG) |
 | `sixub` | Python + Lean | 6-input AND/OR/NOT circuit upper bound via `cgp6_fast` |
 | `inc7` | C + Lean-compiled C + Python | Increasing 7-input function circuit size (gate elimination + monotone CGP + native kids search) |
-| `onenot8` | Python (external `ZAMA_ONEGEN`) | 8-vertex edge function, one NOT saves nothing |
-| `t2b` | Python (external `ZAMA_T2GEN`) | Table 2 monotone 6-input prove |
+| `onenot8` | Python + C + kissat | 8-vertex edge function, one NOT saves nothing |
+| `t2b` | Python + C (`sa6_dec`, `v4_gen`) | Table 2 monotone 6-input prove |
 | `foud6lb` | C++20 + Python + Lean | 6×6 lower-bound child units (unrestricted or one NOT): `foud6` lower-bound-only DAG split into ≤2,000-node kernel chunks |
 | `foud6ub` | C++17 + Python + Lean | 6×6 upper-bound child units (one NOT, unrestricted NOT, monotone): 273-table `cert6` cache, then CGP or kissat |
 | `mono6lb` | C++17 + Lean | 6×6 monotone lower-bound child units (`LiveL+gkey` DAG, lower-bound fork of `sixl`) |

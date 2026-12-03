@@ -64,4 +64,4 @@ make flush-dry                          # preview staged count, solver breakdown
 
 ## 5. External Dependencies
 
-Two solvers (`onenot8`, `t2b`) call generators that are not in this repo; their paths are `ZAMA_ONEGEN` / `ZAMA_T2GEN` in `.env`. Missing = those two exit non-zero, nothing else is affected, `make doctor` prints WARN. Full list and toolchain pins: `docs/ARCHITECTURE.md` section 0.
+Every solver is vendored under `solvers/<name>/` (`onenot8` and `t2b` keep their generators in `vendor/`). `onenot8` and the monotone case of `foud6ub` need `kissat` on `PATH`. Full list and toolchain pins: `docs/ARCHITECTURE.md` section 0.

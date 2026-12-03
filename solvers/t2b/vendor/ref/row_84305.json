@@ -1,0 +1,32 @@
+{
+ "updated_at": "2026-11-29T22:26:28.827Z",
+ "gaps": [
+  {
+   "id": "L-meta-84305",
+   "title": "Table 2: for the monotone six-input f with table 3901284480 * 2^32 + 3900743808: each AND/OR/NOT circuit of fan-in at most two has an AND/OR one no larger",
+   "statement": "∀ s : ℕ, PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => Nat.testBit (3901284480 * 2 ^ 32 + 3900743808) (∑ i : Fin 6, if x i then 2 ^ (i : ℕ) else 0)) s → ∃ C : PEqualNP.CircuitLowerBounds.Circuit, PEqualNP.MetaComplexity.Monotone2 C ∧ C.size ≤ s ∧ ∀ x : Fin 6 → Bool, C.eval (List.ofFn x) = Nat.testBit (3901284480 * 2 ^ 32 + 3900743808) (∑ i : Fin 6, if x i then 2 ^ (i : ℕ) else 0)",
+   "file": "lean/PEqualNP/Outside/L_meta_84305.lean",
+   "module": "PEqualNP.Outside.L_meta_84305",
+   "imports": [
+    "PEqualNP.Defs"
+   ],
+   "unlocks": "where a NOT gate starts to save a gate on monotone functions (direction 3)",
+   "dead": [],
+   "weight": 50,
+   "parallel": 1,
+   "lane": "main",
+   "depth": 0,
+   "takes_cuts": false,
+   "faithful_by_template": {
+    "template": "mono6-class-b",
+    "hash": "052e6b11fa420c58bf2e7b6c701416cbcd22c4a80b1b91a11895e1156ffce852"
+   },
+   "sketch": "On our record: that a NOT gate saves nothing on every monotone function of five inputs is a conjecture; its reduction to 210 listed classes is checked, and each class row is checked. For this six-input monotone function (all six inputs relevant, not read-once) nothing is computed: neither its AND/OR size nor whether a NOT gate saves a gate. A proof gives an AND/OR circuit of some size m and a certified search that no AND/OR/NOT circuit of m - 1 gates exists; the twin gives an AND/OR/NOT circuit smaller than every AND/OR one. Size: 6 to about 15 gates, 64 inputs.",
+   "pr_open": 0,
+   "pr_numbers": [],
+   "posted_at": "2026-11-29T22:26:19.752Z"
+  }
+ ],
+ "checked": [],
+ "withdrawn": {}
+}
