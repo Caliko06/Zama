@@ -135,6 +135,8 @@ def desk_dead_reason(unit_id: str, data: Any) -> str:
         return "desk:checked" if checked else "desk:gone"
     if gaps[0].get("pr_open") or gaps[0].get("pr_numbers"):
         return "desk:pr_open"
+    if gaps[0].get("reserved_bound") or (gaps[0].get("reserved") and gaps[0].get("offerable") is False):
+        return "desk:reserved"
     return ""
 
 

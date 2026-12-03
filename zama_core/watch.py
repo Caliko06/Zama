@@ -318,6 +318,30 @@ class Supervisor:
             scope_substr=str(self.cfg.runs_dir),
         )
         recover_stuck_state(self.cfg, events=self.events)
+        self._auto_flush()
+
+    def _auto_flush(self) -> None:
+        """Release stealth-staged proofs by itself: burst when ZAMA_FLUSH_BURST are staged or
+        the oldest has waited ZAMA_FLUSH_HOLD_MIN minutes. No human step, never blocks the loop."""
+        flusher = getattr(self, "_flusher", None)
+        if flusher is not None and flusher.poll() is None:
+            return
+        metas = list((self.cfg.runs_dir / "staged").glob("*/*/meta.json"))
+        if not metas:
+            return
+        burst = int(os.environ.get("ZAMA_FLUSH_BURST", "5") or "5")
+        hold_s = float(os.environ.get("ZAMA_FLUSH_HOLD_MIN", "30") or "30") * 60.0
+        oldest = time.time() - min(p.stat().st_mtime for p in metas)
+        if len(metas) < burst and oldest < hold_s:
+            return
+        self._flusher = subprocess.Popen(
+            [sys.executable, "-m", "zama_core.flush", "--submit"],
+            cwd=str(self.cfg.root),
+            stdout=open(self.cfg.runs_dir / "flush.log", "a"),
+            stderr=subprocess.STDOUT,
+        )
+        self.events.emit(worker="sup", unit_id="staged", solver="flush", phase="submit", status="burst",
+                         detail=f"{len(metas)} staged, oldest {oldest / 60:.0f} min")
 
     def stop_all(self) -> None:
         self._stop = True
