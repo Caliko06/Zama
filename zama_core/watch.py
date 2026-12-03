@@ -223,7 +223,7 @@ class Supervisor:
         cfg: Config,
         *,
         workers: int = 4,
-        lean_slots: int = 2,
+        lean_slots: int = 1,
         submit_slots: int = 1,
         submit: bool = False,
         enable_autoprobe: bool = True,
@@ -462,10 +462,28 @@ def stop_supervisor(cfg: Config, *, timeout_s: float = 5.0) -> tuple[bool, str]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if not is_supervisor_running(cfg):
+            _cleanup_scoped_lean(cfg)
             return True, f"stopped supervisor pid={pid}"
         time.sleep(0.1)
     try:
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    _cleanup_scoped_lean(cfg)
     return True, f"force-stopped supervisor pid={pid}"
+
+
+def _cleanup_scoped_lean(cfg: Config) -> None:
+    """Kill any orphan lean processes scoped strictly to cfg.runs_dir."""
+    scope = str(cfg.runs_dir)
+    if not scope:
+        return
+    try:
+        subprocess.run(
+            ["pkill", "-f", f"lean .*{scope}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except Exception:
+        pass

@@ -51,7 +51,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         ("gh", shutil.which("gh") is not None, shutil.which("gh") or "not found (needed only for --submit)"),
         ("upstream", *bridge.is_ready()),
         ("solvers", len(registry.solvers) > 0, f"{len(registry.solvers)} registered"),
-        ("ai_providers", True, ",".join(cfg.ai_providers) if cfg.ai_providers else "deterministic-only"),
+        ("ai_providers", True, ",".join(cfg.ai_providers) if cfg.ai_providers else "local-solvers"),
         ("ledger", True, str(cfg.ledger_path)),
     ]
     failed = 0

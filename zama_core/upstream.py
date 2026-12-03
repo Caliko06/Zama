@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -112,6 +114,7 @@ class UpstreamBridge:
         self.pnp_sh = pnp_repo / "tools" / "pnp.sh"
         self.handle = handle
         self.model = model
+        self._git_lock = threading.Lock()
 
     def is_ready(self) -> tuple[bool, str]:
         if not self.pnp_repo.is_dir():
@@ -148,6 +151,69 @@ class UpstreamBridge:
                 time.monotonic() - t0,
             )
 
+    def _run_desk(self, args: list[str], timeout_s: int = 60) -> CommandResult:
+        res = self._run(args, timeout_s=timeout_s)
+        if res.rc != 0:
+            blob = res.stdout + "\n" + res.stderr
+            if "429" in blob or "retry_after_s" in blob:
+                m = re.search(r'"retry_after_s"\s*:\s*(\d+)', blob)
+                wait_s = min(int(m.group(1)) + 1, 30) if m else 10
+                time.sleep(wait_s)
+                res = self._run(args, timeout_s=timeout_s)
+        return res
+
+    def _receipt_path(self, unit_id: str) -> Path | None:
+        for cand in (
+            self.pnp_repo / ".pnp" / f"{unit_id}.json",
+            self.pnp_repo / ".pnp" / "held" / f"{unit_id}.json",
+            self.pnp_repo / ".pnp" / "held" / f"{unit_id}.sent.json",
+        ):
+            if cand.is_file():
+                return cand
+        return None
+
+    def _gap_file(self, unit_id: str) -> str | None:
+        rp = self._receipt_path(unit_id)
+        if not rp:
+            return None
+        try:
+            data = json.loads(rp.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        gap = data.get("gap") if isinstance(data, dict) else None
+        if isinstance(gap, dict) and gap.get("file"):
+            return str(gap["file"])
+        return None
+
+    def _git(self, args: list[str], timeout_s: int = 30) -> CommandResult:
+        t0 = time.monotonic()
+        try:
+            proc = subprocess.run(
+                ["git", *args],
+                cwd=str(self.pnp_repo),
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+        except subprocess.TimeoutExpired:
+            return CommandResult(124, "", f"git timeout after {timeout_s}s", time.monotonic() - t0)
+
+    def _clean_to_main(self) -> None:
+        # Guard: only touch git inside a real pequalnp-proofs checkout (never Zama itself or mock test dirs)
+        if not ((self.pnp_repo / ".git").exists() and (self.pnp_repo / "lean" / "PEqualNP").is_dir()):
+            return
+        self._git(["checkout", "-f", "main"])
+        st = self._git(["status", "--porcelain"])
+        for line in st.stdout.splitlines():
+            if line.startswith("?? "):
+                rel = line[3:].strip()
+                if rel and not rel.startswith(".pnp/"):
+                    p = self.pnp_repo / rel
+                    if p.is_file():
+                        p.unlink(missing_ok=True)
+
     def next_unit(
         self,
         unit_id: str | None = None,
@@ -161,22 +227,25 @@ class UpstreamBridge:
             args += ["--unit", unit_id]
         elif hard:
             args += ["--hard"]
-        res = self._run(args, timeout_s=60)
+        res = self._run_desk(args, timeout_s=60)
         if res.rc != 0:
             return None, res
-        # Parse unit id from pnp.sh output and load the held receipt JSON
         m = re.search(r"\b(L-[a-zA-Z0-9_-]+)\b", res.stdout)
         if not m:
             return None, res
         uid = m.group(1)
-        held_dir = self.pnp_repo / ".pnp" / "held"
-        for cand in (held_dir / f"{uid}.json", held_dir / f"{uid}.sent.json"):
-            if cand.is_file():
-                return json.loads(cand.read_text(encoding="utf-8")), res
+        rp = self._receipt_path(uid)
+        if rp is not None:
+            return json.loads(rp.read_text(encoding="utf-8")), res
         return {"id": uid, "raw_output": res.stdout}, res
 
     def check(self, unit_id: str, lean_file: Path, timeout_s: int = 180) -> CommandResult:
-        return self._run(["check", unit_id, str(lean_file.resolve())], timeout_s=timeout_s)
+        gap_file = self._gap_file(unit_id)
+        if gap_file and lean_file.is_file():
+            dst = self.pnp_repo / gap_file
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(lean_file, dst)
+        return self._run(["check", unit_id], timeout_s=timeout_s)
 
     def check_standalone_lean(self, lean_file: Path, timeout_s: int = 180) -> CommandResult:
         """Verify a standalone .lean file directly using upstream Lean toolchain (no desk lease needed)."""
@@ -203,10 +272,17 @@ class UpstreamBridge:
         retries: int = 1,
         unleased: bool = False,
     ) -> CommandResult:
-        cmd = ["submit"]
+        gap_file = self._gap_file(unit_id)
+        if gap_file and lean_file.is_file():
+            dst = self.pnp_repo / gap_file
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(lean_file, dst)
+            chk = self._run(["check", unit_id], timeout_s=max(180, timeout_s))
+            if chk.rc != 0:
+                return chk
+        cmd = ["submit", unit_id]
         if unleased:
             cmd.append("--unleased")
-        cmd += [unit_id, str(lean_file.resolve())]
         res = self._run(cmd, timeout_s=timeout_s)
         for _ in range(max(0, retries)):
             if res.rc == 0:
@@ -221,12 +297,11 @@ class UpstreamBridge:
 
     def has_local_lease(self, unit_id: str) -> bool:
         """Return True if tools/pnp.sh already holds a local lease receipt for unit_id."""
-        held_dir = self.pnp_repo / ".pnp" / "held"
-        return (held_dir / f"{unit_id}.json").is_file() or (held_dir / f"{unit_id}.sent.json").is_file()
+        return self._receipt_path(unit_id) is not None
 
     def set_value(self, unit_id: str, value_k: int | str, timeout_s: int = 30) -> CommandResult:
         """Register the exact computed VALUE for a value-kind unit via tools/pnp.sh value."""
-        return self._run(["value", unit_id, str(value_k)], timeout_s=timeout_s)
+        return self._run_desk(["value", unit_id, str(value_k)], timeout_s=timeout_s)
 
     def submit_ahead(
         self,
@@ -237,22 +312,34 @@ class UpstreamBridge:
         value_k: int | str | None = None,
         reserved: bool = False,
     ) -> CommandResult:
-        """Solve-ahead submit: register value if needed, reuse lease or next --proof-of, fallback --unleased."""
-        if value_k is not None:
-            self.set_value(unit_id, value_k)
-        if reserved:
-            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
-        if self.has_local_lease(unit_id):
-            res = self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
-            if res.rc == 0:
+        """Solve-ahead submit: clean main, lease/value, copy+check, submit, return to main."""
+        with self._git_lock:
+            self._clean_to_main()
+            try:
+                if reserved:
+                    if value_k is not None:
+                        self.set_value(unit_id, value_k)
+                    return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
+                if not self.has_local_lease(unit_id):
+                    _row, lease_res = self.next_unit(proof_of=unit_id)
+                    if lease_res.rc != 0:
+                        if value_k is not None:
+                            self.set_value(unit_id, value_k)
+                        return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
+                    out_low = (lease_res.stdout + "\n" + lease_res.stderr).lower()
+                    if "waits for review" in out_low or "already proved" in out_low:
+                        return CommandResult(1, lease_res.stdout, (lease_res.stdout.strip() or lease_res.stderr.strip()), lease_res.elapsed_s)
+                if value_k is not None:
+                    self.set_value(unit_id, value_k)
+                res = self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
+                if res.rc == 0:
+                    return res
+                err_blob = (res.stderr + "\n" + res.stdout).lower()
+                if "lease" in err_blob or "held by" in err_blob:
+                    return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
                 return res
-            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
-        _row, lease_res = self.next_unit(proof_of=unit_id)
-        if lease_res.rc == 0:
-            if value_k is not None:
-                self.set_value(unit_id, value_k)
-            return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)
-        return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
+            finally:
+                self._clean_to_main()
 
     def release(self, unit_id: str, reason: str = "no_solver") -> CommandResult:
         return self._run(["release", unit_id, reason], timeout_s=60)

@@ -51,9 +51,12 @@ def check_imports_ok(lean_path: Path, row: dict[str, Any]) -> tuple[bool, str]:
 def check_statement_match(lean_path: Path, row: dict[str, Any], k: int = 0) -> tuple[bool, str]:
     """Verify the generated .lean proves the row's exact predicates and arity parameters (<10 ms)."""
     inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else row
+    kind = str(inner.get("kind") or row.get("kind") or "").lower()
+    if lean_path.name.startswith("V_") and kind and kind != "value":
+        return False, f"value proof on non-value unit (kind={kind})"
     stmt = str(inner.get("statement") or inner.get("template") or "").strip()
     if not stmt:
-        return True, "no_statement_field"
+        return False, "no_statement_field"
 
     expected = stmt.replace("@@VALUE@@", str(k))
 
@@ -285,7 +288,11 @@ def run_autoprobe(
                 last_solvers_mt = cur_mt
             reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
             try:
-                board = fetch_board(board_source)
+                board = fetch_board(
+                    board_source,
+                    cache_path=cfg.runs_dir / "board_cache.json",
+                    cache_ttl_s=45.0,
+                )
             except Exception as e:
                 backoff = min(120, max(poll_s * 2, 30))
                 print(f"[autoprobe] board fetch error ({e}) — backing off {backoff}s", flush=True)

@@ -393,7 +393,7 @@ def render_snapshot_text(cfg: Config) -> str:
     lines = [
         (
             f"ZAMA SHIPPING [{snap['time']}] [{snap['verbatim_state']}]  solvers={snap['solvers']}+{snap['auto_routes']}  "
-            f"active={len(snap['active'])}  zerodays={snap.get('zerodays', 0)}  "
+            f"active={len(snap['active'])}  uncovered={snap.get('zerodays', 0)}  "
             f"verified/h={snap['verified_hr']}  submitted/h={snap['submitted_hr']}  "
             f"alerts={'ON' if snap.get('wave_notify') else 'OFF'}"
         ),

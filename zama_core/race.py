@@ -62,15 +62,52 @@ class EventLog:
                 f.write(line)
 
 
-def fetch_board(board_source: str | None = None, timeout_s: int = 20) -> list[dict[str, Any]]:
-    """Load open units from a local JSON file or pequalnp.com/desk/board."""
+def fetch_board(
+    board_source: str | None = None,
+    timeout_s: int = 20,
+    *,
+    cache_path: Path | None = None,
+    cache_ttl_s: float = 0.0,
+) -> list[dict[str, Any]]:
+    """Load open units from a local JSON file, shared cache, or pequalnp.com/desk/board."""
     if board_source and Path(board_source).is_file():
         data = json.loads(Path(board_source).read_text(encoding="utf-8"))
+    elif cache_path is not None and cache_ttl_s > 0 and cache_path.is_file():
+        age = time.time() - cache_path.stat().st_mtime
+        if age <= cache_ttl_s:
+            try:
+                data = json.loads(cache_path.read_text(encoding="utf-8"))
+            except Exception:
+                data = None
+        else:
+            data = None
+        if data is None:
+            url = board_source or DEFAULT_BOARD_URL
+            req = urllib.request.Request(url, headers={"User-Agent": "Zama/1.4"})
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                raw = resp.read().decode("utf-8")
+            data = json.loads(raw)
+            try:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache_path.with_suffix(".tmp")
+                tmp.write_text(raw, encoding="utf-8")
+                os.replace(tmp, cache_path)
+            except Exception:
+                pass
     else:
         url = board_source or DEFAULT_BOARD_URL
-        req = urllib.request.Request(url, headers={"User-Agent": "Zama/0.2"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Zama/1.4"})
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            raw = resp.read().decode("utf-8")
+        data = json.loads(raw)
+        if cache_path is not None:
+            try:
+                cache_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache_path.with_suffix(".tmp")
+                tmp.write_text(raw, encoding="utf-8")
+                os.replace(tmp, cache_path)
+            except Exception:
+                pass
 
     if isinstance(data, list):
         return [x for x in data if isinstance(x, dict)]
@@ -240,13 +277,13 @@ def run_race(
     solve_ahead: bool = True,
     burst_claim: int = 0,
     once: bool = True,
-    poll_s: int = 5,
+    poll_s: int = 12,
     board_source: str | None = None,
     skip_claimed: bool = True,
     max_units: int = 0,
 ) -> int:
     n_workers = max(1, workers or min(os.cpu_count() or 4, 8))
-    n_lean = max(1, lean_slots or min(n_workers, 4))
+    n_lean = max(1, lean_slots or 1)
     n_submit = max(1, submit_slots)
     fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
 
@@ -565,10 +602,16 @@ def run_race(
                         status = "submitted"
                         unit_state = "SUBMITTED"
                     else:
-                        status = "verified"
-                        unit_state = "VERIFIED_PENDING_SUBMIT"
-                        next_retry = time.time() + 15.0
                         submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
+                        low_err = submit_detail.lower()
+                        if any(tok in low_err for tok in ("refused:", "waits for review", "already proved", "already exists", "was just proved")):
+                            status = "pr_exists"
+                            unit_state = "PR_EXISTS"
+                            next_retry = 0.0
+                        else:
+                            status = "verified"
+                            unit_state = "VERIFIED_PENDING_SUBMIT"
+                            next_retry = time.time() + 20.0
                         events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="submit_fail", elapsed_s=sub.elapsed_s, detail=submit_detail)
 
                 rec = Receipt(
@@ -663,7 +706,7 @@ def run_race(
 
             board_err: str | None = None
             try:
-                board = fetch_board(board_source)
+                board = fetch_board(board_source, cache_path=cfg.runs_dir / "board_cache.json")
             except Exception as e:
                 board = []
                 board_err = str(e)[:120]
@@ -704,17 +747,20 @@ def run_race(
             fresh_set = set(fresh_ids)
             candidates.sort(key=lambda r: (
                 0 if row_unit_id(r) in fresh_set else 1,
-                -int(r.get("points") or r.get("weight") or 0),
+                0 if r.get("offerable", True) else 1,
                 int(r.get("value_max") or r.get("vmax") or 999),
+                -int(r.get("points") or r.get("weight") or 0),
             ))
-
-            if burst_claim > 0 and submit and fresh_ids and not standalone_lean:
-                for uid in fresh_ids[:burst_claim]:
-                    bridge.next_unit(unit_id=uid)
-                    events.emit(worker="bst", unit_id=uid, solver="burst", phase="queue", status="claimed", detail="0s wave burst-claim")
 
             if max_units > 0:
                 candidates = candidates[:max_units]
+            elif not once:
+                # Backpressure (Shipping parity): always take all fresh units immediately,
+                # and only top up backlog to 3x workers so fresh waves never wait behind 700 old units.
+                room = max(0, max(n_workers * 3, 12) - solve_q.qsize())
+                fresh_cands = [r for r in candidates if row_unit_id(r) in fresh_set]
+                other_cands = [r for r in candidates if row_unit_id(r) not in fresh_set][:room]
+                candidates = fresh_cands + other_cands
 
             enqueued = 0
             for idx, row in enumerate(candidates):

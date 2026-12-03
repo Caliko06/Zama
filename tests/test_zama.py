@@ -328,7 +328,7 @@ class TestShippingVigiaFleetAndSolveAhead(unittest.TestCase):
         res = bridge.submit_ahead("L-meta-77", ROOT / "README.md")
         self.assertEqual(res.rc, 0)
         self.assertEqual(seen_cmds[0], ["next", "--proof-of", "L-meta-77"])
-        self.assertEqual(seen_cmds[1][:3], ["submit", "--unleased", "L-meta-77"])
+        self.assertEqual(seen_cmds[1][:3], ["submit", "L-meta-77", "--unleased"])
 
     def test_vigia_detects_chamba_and_stealth_toggle(self) -> None:
         with tempfile.TemporaryDirectory() as td:
