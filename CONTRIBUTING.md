@@ -10,7 +10,8 @@ cd Zama
 make init          # creates .env from .env.example (edit PNP_REPO and PNP_HANDLE)
 make build         # compiles all C++20 solvers under solvers/
 make test          # runs the full unittest suite
-make doctor        # verifies python3, c++, lake, gh, and upstream repo
+make doctor        # FAILs on missing compilers, Lean toolchains, unbuilt solvers, upstream repo
+make verify        # clean clone of HEAD -> init, build, doctor, tests, test-solver (+ full Lean if PNP_REPO)
 ```
 
 ## 2. Architecture Overview

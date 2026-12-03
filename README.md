@@ -110,7 +110,7 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 
 ---
 
-## Included Deterministic Solvers (12 Plugins)
+## Included Deterministic Solvers (17 Plugins)
 
 | Solver | Stack | Theorem Family |
 |---|---|---|
@@ -126,6 +126,11 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 | `oneside` | Python + Lean | One-a-side bipartite graph AND/OR lower bounds via induced P4 |
 | `twolit` | Python + Lean | Two-literal monotone function refute certificates |
 | `hull` | Python | Affine hull modulo *k* decision & certificates |
+| `sixrow` | C++17 + Python + Lean | 6×6 monotone one-active-row-and-column value (homomorphic projection + BST DAG) |
+| `sixub` | Python + Lean | 6-input AND/OR/NOT circuit upper bound via `cgp6_fast` |
+| `inc7` | C + Lean-compiled C + Python | Increasing 7-input function circuit size (gate elimination + monotone CGP + native kids search) |
+| `onenot8` | Python (external `ZAMA_ONEGEN`) | 8-vertex edge function, one NOT saves nothing |
+| `t2b` | Python (external `ZAMA_T2GEN`) | Table 2 monotone 6-input prove |
 
 ---
 

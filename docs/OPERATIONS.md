@@ -9,6 +9,7 @@ git clone <zama-repo-url> Zama && cd Zama
 make init && $EDITOR .env        # set PNP_REPO, PNP_HANDLE (and optional ZAMA_SLOTS / ZAMA_FLEET / ZAMA_AIR_SLOTS)
 make build                       # compile all C/C++20 deterministic solvers
 make doctor && make test         # verify toolchain, upstream pnp.sh, solvers, and unit tests
+make verify                      # optional: same checks from a clean clone of HEAD (catches untracked deps)
 make install-overnight           # macOS launchd (`local.zama-ship`); Linux: see templates/overnight/zama-ship.service
 ```
 
@@ -61,11 +62,6 @@ make flush-dry                          # preview staged count, solver breakdown
 
 `flush` re-checks GitHub for rival PRs before submitting, removes each staged directory once `SUBMITTED` or `PR_EXISTS`, and records receipts in `ledger.sqlite`.
 
-## 5. Known Optional External Wrapper Paths
+## 5. External Dependencies
 
-Two legacy Shipping solver plugins delegate to optional local scripts outside the Zama repo. If those scripts are absent on a fresh machine, the plugins exit non-zero gracefully without affecting any self-contained solver:
-
-- `solvers/onenot8/solve.py` -> `~/pequalnp-auto/pipeline/sol/onegen.py`
-- `solvers/t2b/solve.py` -> `~/Sessions/pnp-10x/fam2/t2/gen_t2.py`
-
-All primary solvers (`value6`, `value7`, `foud6`, `onerow`, `onerowl`, `sixl`, `sixrow`, `sixub`, `cover6`, `notcover6`, `andcount`, `hull`, `inc7`, `oneside`, `twolit`) are self-contained under `solvers/` and built by `make build`.
+Two solvers (`onenot8`, `t2b`) call generators that are not in this repo; their paths are `ZAMA_ONEGEN` / `ZAMA_T2GEN` in `.env`. Missing = those two exit non-zero, nothing else is affected, `make doctor` prints WARN. Full list and toolchain pins: `docs/ARCHITECTURE.md` section 0.
