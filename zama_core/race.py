@@ -208,7 +208,13 @@ def has_existing_pr(
 
 
 def _already_solved_units(ledger: Ledger, *, submit: bool = False) -> set[str]:
-    statuses = "('submitted', 'pr_exists')" if submit else "('verified', 'submitted', 'pr_exists')"
+    # Shipping seen.txt parity: never re-enqueue units that already succeeded or failed
+    # for the current solver version (SolverRetryTracker clears solver_fail on file mtime bump).
+    statuses = (
+        "('submitted', 'pr_exists', 'solver_fail', 'lean_fail', 'lint_fail')"
+        if submit
+        else "('verified', 'submitted', 'pr_exists', 'solver_fail', 'lean_fail', 'lint_fail')"
+    )
     rows = ledger._conn.execute(
         f"SELECT DISTINCT unit_id FROM receipts WHERE status IN {statuses}"
     ).fetchall()
@@ -288,11 +294,21 @@ def run_race(
     fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
 
     registry = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
-    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+    lean_sem = threading.Semaphore(n_lean)
+    slot_raw = os.environ.get("ZAMA_SLOTS", "").strip()
+    slot_paths = [Path(p.strip()).expanduser() for p in slot_raw.split(",") if p.strip()] if slot_raw else []
+    slot_bridges: list[UpstreamBridge] = []
+    for sp in slot_paths:
+        b = UpstreamBridge(sp, handle=cfg.pnp_handle, model=cfg.pnp_model, lean_sem=lean_sem)
+        if b.is_ready()[0]:
+            slot_bridges.append(b)
+    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model, lean_sem=lean_sem)
     ok, msg = bridge.is_ready()
     if not ok:
         print(f"ERROR: {msg}")
         return 1
+    if not slot_bridges:
+        slot_bridges = [bridge]
 
     events = EventLog(cfg.runs_dir / "events.jsonl")
     ledger_lock = threading.Lock()
@@ -393,7 +409,7 @@ def run_race(
                                     down_until=time.time() + fleet_health.cooldown_s,
                                     last_error="remote solver failed/timeout",
                                 )
-                    if sres is None or not sres.ok:
+                    if sres is None:
                         sres = registry.run(spec, row_path, run_dir)
                     if not sres.ok or sres.lean_path is None:
                         retry_tracker.record_failure(spec.name, unit_id)
@@ -586,6 +602,7 @@ def run_race(
 
     def _submit_worker(sid: int) -> None:
         wname = f"s{sid}"
+        slot_bridge = slot_bridges[(sid - 1) % len(slot_bridges)]
         while True:
             job = submit_q.get()
             if job is None:
@@ -607,7 +624,7 @@ def run_race(
                         ledger.upsert_unit(unit_id, state="SUBMITTING", solver=job["solver"], worker=wname, detail=submit_detail)
                     events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="submit", status="submitting")
                     sub = (
-                        bridge.submit_ahead(
+                        slot_bridge.submit_ahead(
                             unit_id,
                             job["lean_path"],
                             value_k=job.get("value_k"),
@@ -615,7 +632,7 @@ def run_race(
                             row=job.get("row"),
                         )
                         if solve_ahead
-                        else bridge.submit(unit_id, job["lean_path"])
+                        else slot_bridge.submit(unit_id, job["lean_path"])
                     )
                     if sub.rc == 0:
                         status = "submitted"

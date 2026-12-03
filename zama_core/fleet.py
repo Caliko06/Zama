@@ -206,7 +206,8 @@ def run_remote_solver(
             return None
         res = json.loads(proc.stdout.strip().splitlines()[-1])
         if not res.get("ok") or not res.get("b64"):
-            return None
+            # Remote host is healthy; the solver itself simply failed on this unit.
+            return SolveResult(False, solver_name, None, elapsed, str(res.get("stdout") or ""), str(res.get("stderr") or ""))
         out_dir.mkdir(parents=True, exist_ok=True)
         local_dst = out_dir / str(res["name"])
         local_dst.write_bytes(base64.b64decode(res["b64"]))

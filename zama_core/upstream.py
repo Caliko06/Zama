@@ -55,15 +55,19 @@ def prelint_lean(
 
     lines = text.splitlines()
     in_imports = True
+    seen_import = False
     for lineno, line in enumerate(lines, 1):
         stripped = line.strip()
         if in_imports:
             if stripped.startswith("import "):
+                seen_import = True
                 if any(tok in stripped for tok in ("public ", "meta ", "module ")):
                     errors.append(f"L{lineno}: disallowed import modifier")
                 continue
-            elif stripped == "":
-                in_imports = False
+            elif stripped == "" or stripped.startswith("--"):
+                if seen_import and stripped == "":
+                    in_imports = False
+                continue
             else:
                 in_imports = False
 
@@ -109,12 +113,19 @@ class CommandResult:
 class UpstreamBridge:
     """Thin wrapper around <PNP_REPO>/tools/pnp.sh."""
 
-    def __init__(self, pnp_repo: Path, handle: str = "", model: str = "deterministic") -> None:
+    def __init__(
+        self,
+        pnp_repo: Path,
+        handle: str = "",
+        model: str = "deterministic",
+        lean_sem: threading.Semaphore | None = None,
+    ) -> None:
         self.pnp_repo = pnp_repo
         self.pnp_sh = pnp_repo / "tools" / "pnp.sh"
         self.handle = handle
         self.model = model
         self._git_lock = threading.Lock()
+        self._lean_sem = lean_sem
 
     def is_ready(self) -> tuple[bool, str]:
         if not self.pnp_repo.is_dir():
@@ -277,7 +288,11 @@ class UpstreamBridge:
             dst = self.pnp_repo / gap_file
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(lean_file, dst)
-            chk = self._run(["check", unit_id], timeout_s=max(180, timeout_s))
+            if self._lean_sem is not None:
+                with self._lean_sem:
+                    chk = self._run(["check", unit_id], timeout_s=max(240, timeout_s))
+            else:
+                chk = self._run(["check", unit_id], timeout_s=max(240, timeout_s))
             if chk.rc != 0:
                 return chk
         cmd = ["submit", unit_id]

@@ -18,9 +18,9 @@
     <string>--workers</string>
     <string>4</string>
     <string>--lean-slots</string>
-    <string>2</string>
-    <string>--submit-slots</string>
     <string>1</string>
+    <string>--submit-slots</string>
+    <string>4</string>
     <string>--submit</string>
   </array>
   <key>WorkingDirectory</key>

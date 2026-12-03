@@ -803,7 +803,7 @@ class TestAutonomousFramework(unittest.TestCase):
             led.upsert_unit("L-c-2", state="SUBMITTING", solver="value6", lean_path=str(lp))
             rec = led.recover_stale_units()
             self.assertEqual(rec, {"submit_recovered": 1, "active_recovered": 1})
-            self.assertEqual(led.get_unit("L-c-1")["state"], "DISCOVERED")
+            self.assertEqual(led.get_unit("L-c-1")["state"], "STALE_CLEARED")
             self.assertEqual(led.get_unit("L-c-2")["state"], "VERIFIED_PENDING_SUBMIT")
             self.assertEqual([u["unit_id"] for u in led.pending_submit_units()], ["L-c-2"])
             led.close()

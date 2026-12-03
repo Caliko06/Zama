@@ -315,12 +315,12 @@ class Ledger:
             """,
             (now,),
         )
-        # Any SOLVING/QUEUED_LEAN/VERIFYING unit is reset to DISCOVERED so it re-enters cleanly (no ghost rows)
+        # Any SOLVING/QUEUED_LEAN/VERIFYING unit is cleared so no ghost rows linger in the TUI
         cur_act = self._conn.execute(
             """
             UPDATE units
-            SET state = 'DISCOVERED', updated_at = ?, detail = 'recovered after restart'
-            WHERE state IN ('SOLVING', 'QUEUED_LEAN', 'VERIFYING')
+            SET state = 'STALE_CLEARED', updated_at = ?, detail = 'cleared on restart'
+            WHERE state IN ('SOLVING', 'QUEUED_LEAN', 'VERIFYING', 'DISCOVERED')
             """,
             (now,),
         )
