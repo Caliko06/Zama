@@ -10,5 +10,6 @@
     "{row}",
     "{out_dir}"
   ],
-  "timeout_s": 90
+  "timeout_s": 90,
+  "priority": 35
 }

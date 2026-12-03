@@ -24,11 +24,15 @@ from .upstream import UpstreamBridge, prelint_lean
 
 
 def family_signature(row: dict[str, Any]) -> str:
-    """Normalize a unit title/statement into a stable family signature."""
+    """Normalize a unit title/statement into a stable family signature (Shipping newfam.py parity)."""
     title = str(row.get("title") or "").strip()
     if not title:
         title = row_statement_text(row).splitlines()[0] if row_statement_text(row) else "unknown"
-    sig = re.sub(r"\d+", "<N>", title)
+    sig = re.sub(r"\b0x[0-9a-fA-F]+\b", "<HEX>", title)
+    # Collapse variable-length edge/number lists like "0-3 0-4 1-4 ..." or "1, 2, 3, 4"
+    sig = re.sub(r"(?:\b\d+-\d+\b(?:\s+|,\s*)){2,}\b\d+-\d+\b", "<LIST>", sig)
+    sig = re.sub(r"(?:\b\d+\b(?:,\s*|\s+)){3,}\b\d+\b", "<LIST>", sig)
+    sig = re.sub(r"\d+", "<N>", sig)
     return sig[:160]
 
 

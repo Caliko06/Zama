@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -98,13 +100,31 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_verify(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     lean_path = Path(args.lean_file).resolve()
-    lint = prelint_lean(lean_path)
+    row: dict[str, Any] = {}
+    if getattr(args, "row", None):
+        raw = json.loads(Path(args.row).read_text(encoding="utf-8"))
+        row = raw["gaps"][0] if isinstance(raw.get("gaps"), list) and raw["gaps"] else raw
+    lint = prelint_lean(
+        lean_path,
+        template=str(row.get("template") or "") or None,
+        value_k=getattr(args, "value_k", None),
+    )
     if not lint.ok:
         print(f"[FAIL] pre-lint ({lint.size_bytes} B):")
         for e in lint.errors:
             print(f"  - {e}")
         return 1
     print(f"[OK  ] pre-lint ({lint.size_bytes} B)")
+
+    if row:
+        from zama_core.autoprobe import check_imports_ok, check_statement_match
+        if not check_imports_ok(lean_path, row):
+            print("[FAIL] imports mismatch vs row['imports']")
+            return 1
+        if not check_statement_match(lean_path, row, value_k=getattr(args, "value_k", None)):
+            print("[FAIL] statement mismatch vs row['statement']/row['template']")
+            return 1
+        print("[OK  ] statement & imports match row.json")
 
     bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
     ok, msg = bridge.is_ready()
@@ -119,6 +139,180 @@ def cmd_verify(args: argparse.Namespace) -> int:
     print(f"[FAIL] lean rc={res.rc} ({res.elapsed_s:.2f}s)")
     print((res.stderr or res.stdout).strip()[:800])
     return res.rc
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    """Hydrate a unit_id or wave_hash into runs/work/<id>/ with row.json + rival PRs + diff."""
+    import difflib
+    from zama_core.race import DEFAULT_UPSTREAM_GH, fetch_unit_detail
+    from zama_core.triage import _download_pr_lean, _fetch_recent_prs
+
+    cfg = load_config(ROOT)
+    target = args.target.strip()
+    uid = target
+    if not target.startswith("L-"):
+        wj = cfg.runs_dir / "waves.json"
+        if wj.is_file():
+            data = json.loads(wj.read_text(encoding="utf-8"))
+            for w in data.get("waves", []):
+                if str(w.get("wave_hash", "")).startswith(target):
+                    uid = str(w.get("sample_id") or "")
+                    break
+    if not uid.startswith("L-"):
+        print(f"[FAIL] could not resolve '{target}' to a unit_id (run ./zama triage --once first)")
+        return 1
+
+    out_dir = Path(args.out).resolve() if args.out else (cfg.runs_dir / "work" / uid)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    row = fetch_unit_detail(uid)
+    if not row:
+        print(f"[FAIL] could not fetch /desk/row?gap={uid}")
+        return 1
+    row_path = out_dir / "row.json"
+    row_path.write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+
+    # Pull up to 2 rival PRs matching this unit or its wave
+    prs = _fetch_recent_prs(DEFAULT_UPSTREAM_GH, limit=100)
+    title_prefix = str(row.get("title") or "")[:35]
+    rivals: list[Path] = []
+    for pr in prs:
+        if len(rivals) >= 2:
+            break
+        pt = str(pr.get("title") or "")
+        if uid in pt or (title_prefix and title_prefix[:20] in pt):
+            num = int(pr.get("number") or 0)
+            if num > 0:
+                dest = out_dir / f"rival_{num}.lean"
+                if _download_pr_lean(DEFAULT_UPSTREAM_GH, num, dest):
+                    rivals.append(dest)
+    if len(rivals) >= 2:
+        dlines = list(difflib.unified_diff(
+            rivals[0].read_text(encoding="utf-8", errors="replace").splitlines(keepends=True),
+            rivals[1].read_text(encoding="utf-8", errors="replace").splitlines(keepends=True),
+            fromfile=rivals[0].name,
+            tofile=rivals[1].name,
+            n=2,
+        ))
+        (out_dir / "rival_diff.patch").write_text("".join(dlines[:400]), encoding="utf-8")
+
+    print(f"[OK  ] unit={uid} kind={row.get('kind')} vmax={row.get('value_max')} imports={row.get('imports')}")
+    print(f"       row.json: {row_path}")
+    if rivals:
+        print(f"       rivals:   {', '.join(str(p) for p in rivals)}")
+    stmt = str(row.get("template") or row.get("statement") or "").strip()
+    if stmt:
+        print("\n--- template/statement ---\n" + stmt[:500])
+    return 0
+
+
+def cmd_new_solver(args: argparse.Namespace) -> int:
+    """Scaffold solvers/<name>/ from templates/solver_skeleton/ and optional hydrated row.json."""
+    import shutil
+    from zama_core.autoprobe import title_to_regex
+
+    name = re.sub(r"[^a-zA-Z0-9_-]", "", args.name)
+    if not name:
+        print("[FAIL] invalid solver name")
+        return 1
+    dst = ROOT / "solvers" / name
+    if dst.exists() and not args.force:
+        print(f"[FAIL] {dst} already exists (use --force to overwrite)")
+        return 1
+    skel = ROOT / "templates" / "solver_skeleton"
+    dst.mkdir(parents=True, exist_ok=True)
+    for fn in ("solve.py", "template.lean"):
+        if (skel / fn).is_file():
+            shutil.copy2(skel / fn, dst / fn)
+
+    match_regex = "^TODO_MATCH_TITLE"
+    desc = f"Solver for {name}"
+    if args.row:
+        raw = json.loads(Path(args.row).read_text(encoding="utf-8"))
+        row = raw["gaps"][0] if isinstance(raw.get("gaps"), list) and raw["gaps"] else raw
+        title = str(row.get("title") or "")
+        if title:
+            match_regex = title_to_regex(title)
+            desc = title[:120]
+        fix_dir = ROOT / "tests" / "fixtures"
+        fix_dir.mkdir(parents=True, exist_ok=True)
+        (fix_dir / f"sample_{name}.json").write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
+
+    manifest = {
+        "name": name,
+        "family": name,
+        "description": desc,
+        "match_regex": match_regex,
+        "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+        "build": [],
+        "priority": int(args.priority),
+        "timeout_s": int(args.timeout),
+    }
+    (dst / "solver.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"[OK  ] scaffolded {dst}")
+    print(f"       match_regex: {match_regex}")
+    print(f"       next: edit {dst / 'solve.py'} then run ./zama test-solver {name}")
+    return 0
+
+
+def cmd_test_solver(args: argparse.Namespace) -> int:
+    """Full contract gate for one solver: build -> match -> run -> prelint -> stmt/imports -> Lean."""
+    import tempfile
+    from zama_core.autoprobe import check_imports_ok, check_statement_match
+
+    cfg = load_config(ROOT)
+    reg = SolverRegistry(ROOT / "solvers")
+    spec = next((s for s in reg.solvers if s.name == args.name), None)
+    if spec is None:
+        print(f"[FAIL] solver '{args.name}' not found in solvers/")
+        return 1
+
+    if spec.build:
+        ok_b, msg_b = reg.build_one(spec) if hasattr(reg, "build_one") else (True, "ok")
+        if not ok_b:
+            print(f"[FAIL] build: {msg_b}")
+            return 1
+
+    row_path = Path(args.row).resolve() if args.row else (ROOT / "tests" / "fixtures" / f"sample_{args.name}.json")
+    if not row_path.is_file():
+        print(f"[FAIL] fixture not found: {row_path} (pass --row <row.json>)")
+        return 1
+    raw = json.loads(row_path.read_text(encoding="utf-8"))
+    row = raw["gaps"][0] if isinstance(raw.get("gaps"), list) and raw["gaps"] else raw
+
+    if not spec.matches(row):
+        print(f"[FAIL] match_regex does not match {row_path.name}")
+        return 1
+    print(f"[OK  ] match_regex matched {row.get('id', row_path.name)}")
+
+    with tempfile.TemporaryDirectory(prefix=f"zama_test_{args.name}_") as td:
+        sres = reg.run(spec, row_path, Path(td))
+        if not sres.ok or sres.lean_path is None:
+            print(f"[FAIL] solver failed in {sres.elapsed_s:.2f}s: {sres.reason}")
+            return 1
+        print(f"[OK  ] solver produced {sres.lean_path.name} in {sres.elapsed_s:.2f}s")
+        km = re.search(r"\bk=(\d+)\b", sres.stdout or "")
+        vk = int(km.group(1)) if (km and str(row.get("kind") or "") == "value") else None
+        lint = prelint_lean(sres.lean_path, template=str(row.get("template") or "") or None, value_k=vk)
+        if not lint.ok:
+            print(f"[FAIL] prelint: {'; '.join(lint.errors[:3])}")
+            return 1
+        print(f"[OK  ] prelint ({lint.size_bytes} B)")
+        if not check_imports_ok(sres.lean_path, row):
+            print("[FAIL] imports mismatch vs row['imports']")
+            return 1
+        if not check_statement_match(sres.lean_path, row, value_k=vk):
+            print("[FAIL] statement mismatch vs row['statement']/row['template']")
+            return 1
+        print("[OK  ] statement & imports match")
+        if args.no_lean:
+            return 0
+        bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+        lres = bridge.check_standalone_lean(sres.lean_path)
+        if lres.rc != 0:
+            print(f"[FAIL] lean rc={lres.rc} ({lres.elapsed_s:.2f}s)\n{(lres.stderr or lres.stdout)[:600]}")
+            return lres.rc
+        print(f"[OK  ] lean verified in {lres.elapsed_s:.2f}s")
+    return 0
 
 
 def cmd_ledger(args: argparse.Namespace) -> int:
@@ -423,6 +617,8 @@ def main() -> int:
     vp.add_argument("unit_id", help="Unit ID (e.g. L-lib-6312)")
     vp.add_argument("lean_file", help="Path to .lean proof file")
     vp.add_argument("--standalone", action="store_true", help="Verify with 'lake env lean' without a desk lease")
+    vp.add_argument("--row", help="Optional hydrated row.json to verify imports and theorem statement match")
+    vp.add_argument("--value-k", type=int, default=None, help="Optional VALUE k for @@VALUE@@ statement match")
     vp.set_defaults(func=cmd_verify)
 
     lp = sub.add_parser("ledger", help="Show research ledger stats")
@@ -480,6 +676,25 @@ def main() -> int:
     tp.add_argument("--waves", action="store_true", help="Print current runs/waves.txt radar table")
     tp.add_argument("--poll", type=int, default=60, help="Triage scan interval in seconds")
     tp.set_defaults(func=cmd_triage)
+
+    ip = sub.add_parser("inspect", help="Fetch hydrated row.json + rival PRs + diff for a unit_id or wave_hash")
+    ip.add_argument("target", help="Unit ID (e.g. L-meta-132363) or wave hash prefix from runs/waves.txt")
+    ip.add_argument("--out", help="Output directory (default: runs/work/<unit_id>)")
+    ip.set_defaults(func=cmd_inspect)
+
+    nsp = sub.add_parser("new-solver", help="Scaffold a new solver plugin under solvers/<name>/")
+    nsp.add_argument("name", help="Solver plugin name (e.g. sixrow)")
+    nsp.add_argument("--row", help="Optional hydrated row.json to auto-fill match_regex and save test fixture")
+    nsp.add_argument("--priority", type=int, default=50, help="Scheduling priority (lower = faster/first)")
+    nsp.add_argument("--timeout", type=int, default=45, help="Solver timeout in seconds")
+    nsp.add_argument("--force", action="store_true", help="Overwrite existing solver directory")
+    nsp.set_defaults(func=cmd_new_solver)
+
+    tsp = sub.add_parser("test-solver", help="Run full acceptance gate on a solver plugin (match + run + lint + stmt + Lean)")
+    tsp.add_argument("name", help="Solver plugin name")
+    tsp.add_argument("--row", help="Path to hydrated row.json (default: tests/fixtures/sample_<name>.json)")
+    tsp.add_argument("--no-lean", action="store_true", help="Skip Lean kernel check for fast local iteration")
+    tsp.set_defaults(func=cmd_test_solver)
 
     uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")

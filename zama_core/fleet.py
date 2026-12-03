@@ -177,6 +177,10 @@ _REMOTE_SOLVE_PY = (
 )
 
 
+_REMOTE_SOLVE_B64 = base64.b64encode(_REMOTE_SOLVE_PY.encode("utf-8")).decode("ascii")
+_REMOTE_SOLVE_CMD = f"python3 -c 'import base64; exec(base64.b64decode(\"{_REMOTE_SOLVE_B64}\"))'"
+
+
 def run_remote_solver(
     node: FleetNode,
     solver_name: str,
@@ -184,7 +188,7 @@ def run_remote_solver(
     out_dir: Path,
     timeout_s: int,
 ) -> SolveResult | None:
-    """Offload a deterministic solver invocation to a remote SSH FleetNode in 1 multiplexed SSH round-trip."""
+    """Offload a solver invocation to a remote SSH FleetNode in 1 multiplexed SSH round-trip."""
     if node.is_local:
         return None
     t0 = time.monotonic()
@@ -195,7 +199,7 @@ def run_remote_solver(
             "row_b64": base64.b64encode(row_path.read_bytes()).decode("ascii"),
         })
         proc = subprocess.run(
-            [*node.ssh_args(), "python3", "-c", _REMOTE_SOLVE_PY],
+            [*node.ssh_args(), _REMOTE_SOLVE_CMD],
             input=payload,
             capture_output=True,
             text=True,

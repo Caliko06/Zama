@@ -157,18 +157,24 @@ def run_triage_once(
         for uid in w["unit_ids"]:
             rival_prs.extend(pr_by_unit.get(uid, []))
         w["r15m"] = sum(1 for pr in rival_prs if (now - _parse_iso_ts(str(pr.get("createdAt") or ""))) <= 900.0)
-        # Reuse already captured template if present
+        # Reuse already captured templates if present (up to 2 for diffing)
         existing = sorted(tpl_dir.glob(f"wave_{w['wave_hash']}__*.lean")) if tpl_dir.is_dir() else []
-        if existing:
-            w["template"] = str(existing[0])
-        elif fetch_templates and rival_prs:
-            pr = rival_prs[0]
-            author = re.sub(r"[^A-Za-z0-9_-]", "", str((pr.get("author") or {}).get("login") or "rival"))
-            num = int(pr.get("number") or 0)
-            if num > 0:
+        tpl_paths: list[Path] = list(existing[:2])
+        if fetch_templates and rival_prs and len(tpl_paths) < 2:
+            for pr in rival_prs[:3]:
+                if len(tpl_paths) >= 2:
+                    break
+                author = re.sub(r"[^A-Za-z0-9_-]", "", str((pr.get("author") or {}).get("login") or "rival"))
+                num = int(pr.get("number") or 0)
+                if num <= 0:
+                    continue
                 dest = tpl_dir / f"wave_{w['wave_hash']}__{author}__{num}.lean"
-                if _download_pr_lean(upstream_repo, num, dest):
-                    w["template"] = str(dest)
+                if dest in tpl_paths:
+                    continue
+                if dest.is_file() or _download_pr_lean(upstream_repo, num, dest):
+                    tpl_paths.append(dest)
+        w["template"] = str(tpl_paths[0]) if tpl_paths else ""
+        w["templates"] = [str(p) for p in tpl_paths]
 
     waves_sorted = sorted(
         by_wave.values(),
@@ -204,20 +210,63 @@ def run_triage_once(
     tmp_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(tmp_txt, cfg.runs_dir / "waves.txt")
 
-    # Write per-wave DOSSIER.md for significant uncovered waves (>=3 open or rival activity)
+    # Write per-wave DOSSIER.md (+ sample row.json + rival_diff.patch) for significant uncovered waves
+    from .race import fetch_unit_detail
+    import difflib
+
     for w in waves_sorted:
         if w["total"] < 3 and w["r15m"] == 0:
             continue
         ddir = cfg.runs_dir / "triage" / w["wave_hash"]
         ddir.mkdir(parents=True, exist_ok=True)
+        row_file = ddir / f"{w['sample_id']}.row.json"
+        sample_row: dict[str, Any] = {}
+        if row_file.is_file():
+            try:
+                sample_row = json.loads(row_file.read_text(encoding="utf-8"))
+            except Exception:
+                sample_row = {}
+        elif fetch_templates:
+            hydrated = fetch_unit_detail(w["sample_id"], timeout_s=10)
+            if hydrated:
+                sample_row = hydrated
+                row_file.write_text(json.dumps(hydrated, indent=2) + "\n", encoding="utf-8")
+
+        diff_note = "none (need >=2 rival PRs)"
+        tpls = w.get("templates") or []
+        if len(tpls) >= 2:
+            p1, p2 = Path(tpls[0]), Path(tpls[1])
+            if p1.is_file() and p2.is_file():
+                dlines = list(difflib.unified_diff(
+                    p1.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True),
+                    p2.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True),
+                    fromfile=p1.name,
+                    tofile=p2.name,
+                    n=2,
+                ))
+                diff_path = ddir / "rival_diff.patch"
+                diff_path.write_text("".join(dlines[:400]), encoding="utf-8")
+                diff_note = str(diff_path)
+
+        imports = sample_row.get("imports") or []
+        stmt = str(sample_row.get("template") or sample_row.get("statement") or "").strip()[:400]
+        vmax = sample_row.get("value_max")
         dossier = (
             f"# Wave {w['wave_hash']}\n\n"
-            f"- **Sample:** `{w['sample_id']}` (`{w['kind']}`)\n"
+            f"- **Sample:** `{w['sample_id']}` (`{w['kind']}`, `value_max={vmax}`)\n"
+            f"- **Row JSON:** `{row_file if row_file.is_file() else 'run ./zama inspect ' + w['sample_id']}`\n"
             f"- **Open:** total={w['total']}, offerable={w['offerable']}, reserved={w['reserved']}, claimed={w['claimed']}, rival_15m={w['r15m']}\n"
             f"- **Title:** {w['title']}\n"
-            f"- **Template:** `{w['template'] or 'none yet'}`\n"
-            f"- **Add solver:** create `solvers/<name>/solver.json` + `solve.py`, then verify with:\n"
-            f"  `./zama verify {w['sample_id']} <out.lean> --standalone`\n"
+            f"- **Imports:** `{', '.join(imports) if imports else 'unknown'}`\n"
+            f"- **Templates:** `{', '.join(tpls) if tpls else 'none yet'}`\n"
+            f"- **Rival Diff:** `{diff_note}`\n\n"
+            f"## Theorem Template\n```lean\n{stmt or '(fetch with ./zama inspect ' + w['sample_id'] + ')'}\n```\n\n"
+            f"## Turnkey Solver Flow\n"
+            f"```bash\n"
+            f"./zama inspect {w['sample_id']}\n"
+            f"./zama new-solver <name> --row runs/work/{w['sample_id']}/row.json\n"
+            f"./zama test-solver <name> --row tests/fixtures/sample_<name>.json\n"
+            f"```\n"
         )
         (ddir / "DOSSIER.md").write_text(dossier, encoding="utf-8")
 

@@ -122,12 +122,19 @@ def fetch_board(
 
 
 def fetch_unit_detail(unit_id: str, timeout_s: int = 15) -> dict[str, Any] | None:
-    url = DEFAULT_UNIT_URL.format(unit_id=unit_id)
-    req = urllib.request.Request(url, headers={"User-Agent": "Zama/0.2"})
+    url = DEFAULT_DESK_ROW_URL.format(unit_id=unit_id)
+    req = urllib.request.Request(url, headers={"User-Agent": "Zama/1.2"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return data if isinstance(data, dict) else None
+        if isinstance(data, dict):
+            gaps = data.get("gaps")
+            if isinstance(gaps, list) and gaps and isinstance(gaps[0], dict):
+                return gaps[0]
+            if isinstance(data.get("gap"), dict):
+                return data["gap"]
+            return data
+        return None
     except Exception:
         return None
 
@@ -142,7 +149,7 @@ def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int
     """Return unit IDs that already have an OPEN or MERGED PR on the upstream proofs repo."""
     try:
         proc = subprocess.run(
-            ["gh", "pr", "list", "-R", upstream_repo, "--state", "open", "--limit", "500", "--json", "title,state"],
+            ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "500", "--json", "title,state"],
             capture_output=True,
             text=True,
             timeout=timeout_s,
@@ -208,17 +215,31 @@ def has_existing_pr(
 
 
 def _already_solved_units(ledger: Ledger, *, submit: bool = False) -> set[str]:
-    # Shipping seen.txt parity: never re-enqueue units that already succeeded or failed
-    # for the current solver version (SolverRetryTracker clears solver_fail on file mtime bump).
-    statuses = (
-        "('submitted', 'pr_exists', 'solver_fail', 'lean_fail', 'lint_fail')"
-        if submit
-        else "('verified', 'submitted', 'pr_exists', 'solver_fail', 'lean_fail', 'lint_fail')"
-    )
+    statuses = "('submitted', 'pr_exists')" if submit else "('verified', 'submitted', 'pr_exists')"
     rows = ledger._conn.execute(
         f"SELECT DISTINCT unit_id FROM receipts WHERE status IN {statuses}"
     ).fetchall()
     return {str(r["unit_id"]) for r in rows}
+
+
+def _failed_units_by_solver(ledger: Ledger, current_digests: dict[str, str]) -> dict[str, set[str]]:
+    """Return {solver_name: {unit_id, ...}} for failures matching the current solver digest.
+
+    Scoping by (solver, solver_digest) prevents idle thrash on unchanged solvers while
+    automatically retrying failed units whenever a solver is updated or a new solver is added.
+    """
+    out: dict[str, set[str]] = {}
+    rows = ledger._conn.execute(
+        "SELECT unit_id, solver, solver_digest FROM units WHERE state IN ('FAILED_PERMANENT', 'FAILED_RETRYABLE')"
+    ).fetchall()
+    for r in rows:
+        sname = str(r["solver"] or "")
+        uid = str(r["unit_id"] or "")
+        rec_dig = str(r["solver_digest"] or "")
+        cur_dig = current_digests.get(sname, "")
+        if sname and uid and (not rec_dig or not cur_dig or rec_dig == cur_dig):
+            out.setdefault(sname, set()).add(uid)
+    return out
 
 
 
@@ -409,6 +430,15 @@ def run_race(
                                     down_until=time.time() + fleet_health.cooldown_s,
                                     last_error="remote solver failed/timeout",
                                 )
+                        else:
+                            with ledger_lock:
+                                ledger.upsert_node(
+                                    target_node.name,
+                                    target_node.target,
+                                    healthy=True,
+                                    down_until=0.0,
+                                    last_error="",
+                                )
                     if sres is None:
                         sres = registry.run(spec, row_path, run_dir)
                     if not sres.ok or sres.lean_path is None:
@@ -435,10 +465,10 @@ def run_race(
                         continue
 
                     _k_match = re.search(r"\bk=(\d+)\b", sres.stdout or "")
-                    value_k: int | None = int(_k_match.group(1)) if (_k_match and str(row.get("kind") or "") == "value") else None
+                    value_k: int | None = int(_k_match.group(1)) if (_k_match and str(full_row.get("kind") or "") == "value") else None
                     lint = prelint_lean(
                         sres.lean_path,
-                        template=str(row.get("template") or "") or None,
+                        template=str(full_row.get("template") or "") or None,
                         value_k=value_k,
                     )
                     proof_hash = sha256_file(sres.lean_path)
@@ -494,8 +524,8 @@ def run_race(
                         "size_bytes": lint.size_bytes,
                         "solve_elapsed_s": sres.elapsed_s,
                         "value_k": value_k,
-                        "reserved": bool(row.get("reserved")),
-                        "row": row,
+                        "reserved": bool(full_row.get("reserved")),
+                        "row": full_row,
                     }))
                     handed_off = True
                     break
@@ -709,7 +739,10 @@ def run_race(
                 time.sleep(poll_s)
                 continue
 
+            prev_solver_names = {s.name for s in registry.solvers}
             registry.reload()
+            if {s.name for s in registry.solvers} - prev_solver_names:
+                registry.build_missing()
             retry_by_solver = retry_tracker.pop_retryable_by_solver()
             if retry_by_solver:
                 with ledger_lock:
@@ -748,10 +781,12 @@ def run_race(
                 board_err = str(e)[:120]
 
             claimed = fetch_claimed_units_cached() if (skip_claimed and is_live_board and not board_err) else set()
+            solver_digests = {s.name: _solver_digest(s.directory) for s in registry.solvers}
             with ledger_lock:
                 done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
+                failed_by_solver = _failed_units_by_solver(ledger, solver_digests)
 
-            candidates = []
+            candidates: list[tuple[dict[str, Any], list[Any]]] = []
             fresh_ids: list[str] = []
             matched_open = 0
             claimed_or_pr_count = 0
@@ -759,12 +794,16 @@ def run_race(
             uncovered_count = 0
             for row in board:
                 uid = row_unit_id(row)
-                has_solver = registry.match(row) is not None
+                matches = registry.match(row)
+                has_solver = bool(matches)
                 if has_solver:
                     matched_open += 1
                 else:
                     uncovered_count += 1
                 if uid in done_ids:
+                    already_solved_count += 1
+                    continue
+                if has_solver and all(uid in failed_by_solver.get(sp.name, set()) for sp in matches):
                     already_solved_count += 1
                     continue
                 if uid in claimed:
@@ -774,32 +813,54 @@ def run_race(
                     if uid in in_flight:
                         continue
                 if has_solver:
-                    candidates.append(row)
+                    candidates.append((row, matches))
                     if seen_board_ids and uid not in seen_board_ids:
                         fresh_ids.append(uid)
 
             seen_board_ids.update(row_unit_id(r) for r in board)
 
             fresh_set = set(fresh_ids)
-            candidates.sort(key=lambda r: (
-                0 if row_unit_id(r) in fresh_set else 1,
-                0 if r.get("offerable", True) else 1,
-                int(r.get("value_max") or r.get("vmax") or 999),
-                -int(r.get("points") or r.get("weight") or 0),
+            candidates.sort(key=lambda pair: (
+                0 if row_unit_id(pair[0]) in fresh_set else 1,
+                0 if pair[0].get("offerable", True) else 1,
+                min((sp.priority for sp in pair[1]), default=100),
+                int(pair[0].get("value_max") or pair[0].get("vmax") or 999),
+                -int(pair[0].get("points") or pair[0].get("weight") or 0),
             ))
 
             if max_units > 0:
-                candidates = candidates[:max_units]
+                selected_rows = [r for r, _ in candidates[:max_units]]
             elif not once:
-                # Backpressure (Shipping parity): always take all fresh units immediately,
-                # and only top up backlog to 3x workers so fresh waves never wait behind 700 old units.
+                # Backpressure + fair multi-family round-robin (Shipping parity):
+                # fresh units always go first; remaining backlog interleaves families so
+                # 300 hard foud6 units never starve fast families (value6, sixub, hull, onerow, etc.).
                 room = max(0, max(n_workers * 3, 12) - solve_q.qsize())
-                fresh_cands = [r for r in candidates if row_unit_id(r) in fresh_set]
-                other_cands = [r for r in candidates if row_unit_id(r) not in fresh_set][:room]
-                candidates = fresh_cands + other_cands
+                fresh_rows = [r for r, _ in candidates if row_unit_id(r) in fresh_set]
+                by_fam: dict[str, list[dict[str, Any]]] = {}
+                for r, ms in candidates:
+                    if row_unit_id(r) in fresh_set:
+                        continue
+                    fam_key = ms[0].name if ms else "other"
+                    by_fam.setdefault(fam_key, []).append(r)
+                other_rows: list[dict[str, Any]] = []
+                fam_keys = list(by_fam.keys())
+                while len(other_rows) < room and fam_keys:
+                    next_keys: list[str] = []
+                    for fk in fam_keys:
+                        if len(other_rows) >= room:
+                            break
+                        bucket = by_fam[fk]
+                        if bucket:
+                            other_rows.append(bucket.pop(0))
+                        if bucket:
+                            next_keys.append(fk)
+                    fam_keys = next_keys
+                selected_rows = fresh_rows + other_rows
+            else:
+                selected_rows = [r for r, _ in candidates]
 
             enqueued = 0
-            for idx, row in enumerate(candidates):
+            for idx, row in enumerate(selected_rows):
                 uid = row_unit_id(row)
                 with in_flight_lock:
                     if uid in in_flight:

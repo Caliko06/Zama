@@ -116,6 +116,23 @@ class TestRegistryAndSolvers(unittest.TestCase):
             lint = prelint_lean(res.lean_path)
             self.assertTrue(lint.ok, lint.errors)
 
+    def test_all_solver_manifests_valid_and_priority_sorted(self) -> None:
+        import re as _re
+        from zama_core.distill import family_signature
+
+        reg = SolverRegistry(ROOT / "solvers")
+        self.assertGreaterEqual(len(reg.solvers), 13)
+        prios = [(s.priority, s.name) for s in reg.solvers]
+        self.assertEqual(prios, sorted(prios))
+        for s in reg.solvers:
+            _re.compile(s.match_regex)
+            self.assertTrue((s.directory / "solver.json").is_file())
+        # Verify edge-list normalization collapses variable-length edge lists into one wave
+        s1 = family_signature({"title": "Can one NOT gate shorten edge detection on 0-3 0-4 1-4 2-4?"})
+        s2 = family_signature({"title": "Can one NOT gate shorten edge detection on 0-1 1-2 2-3 3-4 4-5?"})
+        self.assertEqual(s1, s2)
+        self.assertIn("<LIST>", s1)
+
 
 class TestRaceAndTUI(unittest.TestCase):
     def test_board_loader_event_log_and_tui_snapshot(self) -> None:

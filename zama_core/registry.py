@@ -20,6 +20,7 @@ class SolverSpec:
     build: tuple[str, ...]
     timeout_s: int
     directory: Path
+    priority: int = 100
 
     def matches(self, row: dict[str, Any]) -> bool:
         blob = row_statement_text(row)
@@ -90,8 +91,10 @@ class SolverRegistry:
                     build=tuple(data.get("build") or ()),
                     timeout_s=int(data.get("timeout_s", 120)),
                     directory=manifest.parent,
+                    priority=int(data.get("priority", 100)),
                 )
             )
+        specs.sort(key=lambda s: (s.priority, s.name))
         return specs
 
     def _load_auto_routes(self) -> list[tuple[str, SolverSpec]]:
@@ -133,6 +136,7 @@ class SolverRegistry:
                         seen.add(spec.name)
                 except re.error:
                     continue
+        matched.sort(key=lambda s: (s.priority, s.name))
         return matched
 
     def build_all(self) -> list[tuple[str, bool, str]]:

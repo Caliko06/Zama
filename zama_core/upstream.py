@@ -71,7 +71,8 @@ def prelint_lean(
             else:
                 in_imports = False
 
-        if not in_imports and re.search(r"\bimport\b", line):
+        code_part = line.split("--", 1)[0]
+        if not in_imports and re.search(r"\bimport\b", code_part):
             errors.append(f"L{lineno}: word 'import' forbidden after import block")
 
         if re.search(r"\bsorry\b", line):
@@ -126,6 +127,7 @@ class UpstreamBridge:
         self.model = model
         self._git_lock = threading.Lock()
         self._lean_sem = lean_sem
+        self._last_pull_ts = 0.0
 
     def is_ready(self) -> tuple[bool, str]:
         if not self.pnp_repo.is_dir():
@@ -224,6 +226,14 @@ class UpstreamBridge:
                     p = self.pnp_repo / rel
                     if p.is_file():
                         p.unlink(missing_ok=True)
+        now = time.monotonic()
+        if now - self._last_pull_ts >= 300.0:
+            self._last_pull_ts = now
+            for remote in ("upstream", "origin"):
+                fr = self._git(["fetch", "--quiet", remote, "main"], timeout_s=20)
+                if fr.rc == 0:
+                    self._git(["reset", "--hard", f"{remote}/main"], timeout_s=15)
+                    break
 
     def next_unit(
         self,
@@ -253,6 +263,10 @@ class UpstreamBridge:
     def check(self, unit_id: str, lean_file: Path, timeout_s: int = 240) -> CommandResult:
         gap_file = self._gap_file(unit_id)
         if gap_file and lean_file.is_file():
+            if (self.pnp_repo / ".git").exists() and (self.pnp_repo / "lean" / "PEqualNP").is_dir():
+                tracked = self._git(["ls-files", "--error-unmatch", gap_file], timeout_s=10)
+                if tracked.rc == 0:
+                    return CommandResult(1, "", f"already proved: {gap_file} already exists on main", 0.0)
             dst = self.pnp_repo / gap_file
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(lean_file, dst)
@@ -285,6 +299,10 @@ class UpstreamBridge:
     ) -> CommandResult:
         gap_file = self._gap_file(unit_id)
         if gap_file and lean_file.is_file():
+            if (self.pnp_repo / ".git").exists() and (self.pnp_repo / "lean" / "PEqualNP").is_dir():
+                tracked = self._git(["ls-files", "--error-unmatch", gap_file], timeout_s=10)
+                if tracked.rc == 0:
+                    return CommandResult(1, "", f"already proved: {gap_file} already exists on main", 0.0)
             dst = self.pnp_repo / gap_file
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(lean_file, dst)
@@ -324,6 +342,23 @@ class UpstreamBridge:
         if not (self.pnp_repo / "lean" / "PEqualNP").is_dir():
             return
         gap = dict(row) if isinstance(row, dict) else {"id": unit_id}
+        if not gap.get("imports") or not gap.get("file"):
+            try:
+                import urllib.request
+                url = f"https://pequalnp.com/desk/row?gap={unit_id}"
+                req = urllib.request.Request(url, headers={"User-Agent": "zama/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                hydrated = payload.get("gap") if isinstance(payload, dict) and isinstance(payload.get("gap"), dict) else payload
+                if isinstance(hydrated, dict):
+                    gaps = hydrated.get("gaps")
+                    if isinstance(gaps, list) and gaps and isinstance(gaps[0], dict):
+                        hydrated = gaps[0]
+                    merged = dict(hydrated)
+                    merged.update({k: v for k, v in gap.items() if k not in merged or not merged.get(k)})
+                    gap = merged
+            except Exception:
+                pass
         if not gap.get("file"):
             gap["file"] = f"lean/PEqualNP/Outside/{lean_file.name}"
         if not gap.get("module"):
@@ -351,6 +386,16 @@ class UpstreamBridge:
                     if value_k is not None:
                         self.set_value(unit_id, value_k)
                     return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
+                if not self.has_local_lease(unit_id):
+                    # Adopt lease receipt from primary pnp_repo if async lease thread acquired it there
+                    primary_pnp = Path(os.environ.get("PNP_REPO", "")).expanduser()
+                    if primary_pnp.is_dir() and primary_pnp.resolve() != self.pnp_repo.resolve():
+                        for cand in (primary_pnp / ".pnp" / "held" / f"{unit_id}.json", primary_pnp / ".pnp" / f"{unit_id}.json"):
+                            if cand.is_file():
+                                dst_rp = self.pnp_repo / ".pnp" / f"{unit_id}.json"
+                                dst_rp.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copy2(cand, dst_rp)
+                                break
                 if not self.has_local_lease(unit_id):
                     _row, lease_res = self.next_unit(proof_of=unit_id)
                     out_low = (lease_res.stdout + "\n" + lease_res.stderr).lower()
