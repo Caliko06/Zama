@@ -16,7 +16,7 @@
     <string>@ZAMA@/zama</string>
     <string>watch</string>
     <string>--workers</string>
-    <string>8</string>
+    <string>6</string>
     <string>--lean-slots</string>
     <string>1</string>
     <string>--submit-slots</string>

@@ -422,6 +422,109 @@ def cmd_autoprobe(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_flush(args: argparse.Namespace) -> int:
+    """Burst-submit locally verified HARD backlog units from runs/staged/ across all Mini + Air lanes."""
+    import shutil
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from zama_core.fleet import RemoteSubmitBridge
+    from zama_core.ledger import Receipt
+    from zama_core.race import has_existing_pr
+
+    cfg = load_config(ROOT)
+    staged_root = cfg.runs_dir / "staged"
+    if not staged_root.is_dir():
+        print("[flush] runs/staged/ is empty (0 staged units)")
+        return 0
+    metas = sorted(staged_root.glob("*/*/meta.json"))
+    items: list[tuple[Path, dict[str, Any]]] = []
+    for mp in metas:
+        try:
+            m = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if args.solver and str(m.get("solver") or "") != args.solver:
+            continue
+        items.append((mp.parent, m))
+    items.sort(key=lambda x: float(x[1].get("staged_at") or 0.0))
+    if args.limit > 0:
+        items = items[:args.limit]
+
+    if not items:
+        print(f"[flush] 0 staged units matching filter (solver={args.solver or 'all'})")
+        return 0
+
+    by_solver: dict[str, int] = {}
+    for _, m in items:
+        s = str(m.get("solver") or "?")
+        by_solver[s] = by_solver.get(s, 0) + 1
+    print(f"[flush] {len(items)} staged unit(s): {by_solver}")
+    if args.dry_run:
+        for sdir, m in items[:25]:
+            print(f"  {m['unit_id']:16s} {str(m.get('solver')):10s} k={m.get('value_k')} {m.get('size_bytes', 0)} B")
+        return 0
+
+    import os, threading
+    lean_sem = threading.Semaphore(1)
+    slot_raw = os.environ.get("ZAMA_SLOTS", "").strip()
+    bridges: list[Any] = []
+    for sp in (Path(p.strip()).expanduser() for p in slot_raw.split(",") if p.strip()):
+        b = UpstreamBridge(sp, handle=cfg.pnp_handle, model=cfg.pnp_model, lean_sem=lean_sem)
+        if b.is_ready()[0]:
+            bridges.append(b)
+    if not bridges:
+        bridges.append(UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model, lean_sem=lean_sem))
+    fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
+    air_slots = os.environ.get("ZAMA_AIR_SLOTS", "").strip()
+    remotes = [n for n in fleet if not n.is_local]
+    if air_slots and remotes:
+        for rp in (p.strip() for p in air_slots.split(",") if p.strip()):
+            bridges.append(RemoteSubmitBridge(remotes[0], rp, handle=cfg.pnp_handle, model=cfg.pnp_model))
+
+    print(f"[flush] bursting across {len(bridges)} submit lane(s) (Mini + Air)...")
+    ledger = Ledger(cfg.ledger_path)
+    lock = threading.Lock()
+    ok_cnt = skip_cnt = fail_cnt = 0
+
+    def _ship_one(idx: int, sdir: Path, m: dict[str, Any]) -> tuple[str, str, str]:
+        uid = str(m["unit_id"])
+        if has_existing_pr(uid):
+            shutil.rmtree(sdir, ignore_errors=True)
+            return uid, "pr_exists", "rival PR already exists"
+        lp = sdir / str(m["lean_name"])
+        row = json.loads((sdir / "row.json").read_text(encoding="utf-8")) if (sdir / "row.json").is_file() else {"id": uid}
+        br = bridges[idx % len(bridges)]
+        res = br.submit_ahead(uid, lp, value_k=m.get("value_k"), reserved=bool(m.get("reserved")), row=row)
+        if res.rc == 0:
+            shutil.rmtree(sdir, ignore_errors=True)
+            return uid, "submitted", f"{res.elapsed_s:.1f}s"
+        err = (res.stderr.strip() or res.stdout.strip() or f"rc={res.rc}")[:140]
+        if any(t in err.lower() for t in ("already proved", "already exists", "waits for review")):
+            shutil.rmtree(sdir, ignore_errors=True)
+            return uid, "pr_exists", err
+        return uid, "submit_fail", err
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(bridges)) as ex:
+            futs = [ex.submit(_ship_one, i, sd, m) for i, (sd, m) in enumerate(items)]
+            for fut in as_completed(futs):
+                uid, st, detail = fut.result()
+                print(f"  [{st:11s}] {uid:16s} {detail}", flush=True)
+                with lock:
+                    if st == "submitted":
+                        ok_cnt += 1
+                        ledger.upsert_unit(uid, state="SUBMITTED", detail=detail)
+                        ledger.record(Receipt(unit_id=uid, family="", statement_sha256="", solver="flush", provider="deterministic", status="submitted", lean_rc=0, elapsed_s=0.0))
+                    elif st == "pr_exists":
+                        skip_cnt += 1
+                        ledger.upsert_unit(uid, state="PR_EXISTS", detail=detail)
+                    else:
+                        fail_cnt += 1
+    finally:
+        ledger.close()
+    print(f"[flush] done: submitted={ok_cnt} pr_exists={skip_cnt} failed={fail_cnt}")
+    return 0 if fail_cnt == 0 else 1
+
+
 def cmd_triage(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     if args.waves:
@@ -695,6 +798,12 @@ def main() -> int:
     tsp.add_argument("--row", help="Path to hydrated row.json (default: tests/fixtures/sample_<name>.json)")
     tsp.add_argument("--no-lean", action="store_true", help="Skip Lean kernel check for fast local iteration")
     tsp.set_defaults(func=cmd_test_solver)
+
+    flp = sub.add_parser("flush", help="Burst-submit locally verified HARD backlog units from runs/staged/ across all Mini+Air lanes")
+    flp.add_argument("--solver", default="", help="Only flush units staged by this solver (e.g. foud6)")
+    flp.add_argument("--limit", type=int, default=0, help="Max staged units to flush (0 = all)")
+    flp.add_argument("--dry-run", action="store_true", help="List staged units without submitting")
+    flp.set_defaults(func=cmd_flush)
 
     uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")

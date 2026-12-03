@@ -44,7 +44,7 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 def load_config(root: Path | None = None) -> Config:
     root_dir = (root or Path(__file__).resolve().parent.parent).resolve()
     file_env = _parse_env_file(root_dir / ".env")
-    for env_key in ("ZAMA_SSH_KEY", "ZAMA_SLOTS", "ZAMA_AIR_SLOTS"):
+    for env_key in ("ZAMA_SSH_KEY", "ZAMA_SLOTS", "ZAMA_AIR_SLOTS", "ZAMA_STAGE_HOURS"):
         if file_env.get(env_key) and env_key not in os.environ:
             os.environ[env_key] = file_env[env_key]
 

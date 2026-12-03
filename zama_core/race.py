@@ -215,11 +215,29 @@ def has_existing_pr(
 
 
 def _already_solved_units(ledger: Ledger, *, submit: bool = False) -> set[str]:
-    statuses = "('submitted', 'pr_exists')" if submit else "('verified', 'submitted', 'pr_exists')"
+    statuses = "('submitted', 'pr_exists', 'staged')" if submit else "('verified', 'submitted', 'pr_exists', 'staged')"
     rows = ledger._conn.execute(
         f"SELECT DISTINCT unit_id FROM receipts WHERE status IN {statuses}"
     ).fetchall()
     return {str(r["unit_id"]) for r in rows}
+
+
+def _is_backlog_hard(row: dict[str, Any], stage_hours: float, now: float | None = None) -> bool:
+    """Return True if unit is a HARD backlog unit older than stage_hours (eligible for stealth local staging)."""
+    if stage_hours <= 0:
+        return False
+    if str(row.get("level") or "").lower() != "hard":
+        return False
+    posted = str(row.get("posted_at") or "").strip()
+    if not posted:
+        return False
+    try:
+        from datetime import datetime, timezone
+        ts = datetime.fromisoformat(posted.replace("Z", "+00:00")).timestamp()
+        cur = time.time() if now is None else now
+        return (cur - ts) >= (stage_hours * 3600.0)
+    except Exception:
+        return False
 
 
 def _failed_units_by_solver(ledger: Ledger, current_digests: dict[str, str]) -> dict[str, set[str]]:
@@ -313,6 +331,10 @@ def run_race(
     n_lean = max(1, lean_slots or 1)
     n_submit = max(1, submit_slots)
     is_live_board = not (board_source and Path(board_source).is_file())
+    try:
+        stage_hours = float(os.environ.get("ZAMA_STAGE_HOURS", "0") or "0")
+    except ValueError:
+        stage_hours = 0.0
     fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
 
     registry = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
@@ -506,8 +528,9 @@ def run_race(
                         continue
 
                     # Hand off to FastFirst Lean queue (smallest proof first) without blocking solver slot
-                    # Shipping trick: fire non-blocking async lease claim at proof-ready time so rivals can't steal while Lean checks
-                    if submit and not standalone_lean and solve_ahead and is_live_board:
+                    stage_this = bool(submit and not standalone_lean and _is_backlog_hard(full_row, stage_hours))
+                    # Shipping trick: fire non-blocking async lease claim at proof-ready time (skip when staging stealth backlog!)
+                    if submit and not standalone_lean and solve_ahead and is_live_board and not stage_this:
                         threading.Thread(
                             target=lambda u=unit_id: bridge.next_unit(proof_of=u),
                             daemon=True,
@@ -519,7 +542,7 @@ def run_race(
                             solver=spec.name,
                             lean_path=str(sres.lean_path),
                             worker=wname,
-                            detail=f"{lint.size_bytes} B",
+                            detail=f"{lint.size_bytes} B" + (" [stage]" if stage_this else ""),
                         )
                     events.emit(worker=wname, unit_id=unit_id, solver=spec.name, phase="queue", status="waiting", detail=f"{lint.size_bytes} B")
                     lean_q.put((lint.size_bytes, next(seq_gen), {
@@ -534,6 +557,7 @@ def run_race(
                         "value_k": value_k,
                         "reserved": bool(full_row.get("reserved")),
                         "row": full_row,
+                        "stage": stage_this,
                     }))
                     handed_off = True
                     break
@@ -555,7 +579,8 @@ def run_race(
             try:
                 # Shipping parity: when submitting live via solve_ahead, skip duplicate standalone Lean check
                 # because submit_ahead runs the authoritative `tools/pnp.sh check <id>` + `submit <id>` once.
-                if submit and not standalone_lean and solve_ahead:
+                # For stealth-staged HARD backlog units, run standalone Lean now and hold in runs/staged/!
+                if submit and not standalone_lean and solve_ahead and not job.get("stage"):
                     with ledger_lock:
                         ledger.upsert_unit(
                             unit_id,
@@ -602,7 +627,43 @@ def run_race(
                     _print_rec(rec)
                     continue
 
-                if submit and not standalone_lean:
+                if job.get("stage"):
+                    import shutil as _shutil
+                    sdir = cfg.runs_dir / "staged" / str(job["solver"]) / unit_id
+                    sdir.mkdir(parents=True, exist_ok=True)
+                    dst_lean = sdir / job["lean_path"].name
+                    _shutil.copy2(job["lean_path"], dst_lean)
+                    (sdir / "row.json").write_text(json.dumps(job.get("row") or {"id": unit_id}, indent=2), encoding="utf-8")
+                    (sdir / "meta.json").write_text(json.dumps({
+                        "unit_id": unit_id,
+                        "family": job["family"],
+                        "stmt_hash": job["stmt_hash"],
+                        "solver": job["solver"],
+                        "lean_name": dst_lean.name,
+                        "proof_hash": job["proof_hash"],
+                        "size_bytes": job["size_bytes"],
+                        "value_k": job.get("value_k"),
+                        "reserved": bool(job.get("reserved")),
+                        "staged_at": time.time(),
+                    }, indent=2) + "\n", encoding="utf-8")
+                    rec = Receipt(
+                        unit_id=unit_id,
+                        family=job["family"],
+                        statement_sha256=job["stmt_hash"],
+                        solver=job["solver"],
+                        provider="deterministic",
+                        status="staged",
+                        lean_rc=0,
+                        elapsed_s=total_elapsed,
+                        proof_sha256=job["proof_hash"],
+                        metadata={"size_bytes": job["size_bytes"], "lean_path": str(dst_lean)},
+                    )
+                    with ledger_lock:
+                        ledger.record(rec)
+                        ledger.upsert_unit(unit_id, state="STAGED", solver=job["solver"], lean_path=str(dst_lean), worker=wname, detail=f"staged {job['size_bytes']} B")
+                    events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="pr", status="staged", elapsed_s=total_elapsed, detail=f"staged {job['size_bytes']} B")
+                    _print_rec(rec)
+                elif submit and not standalone_lean:
                     with ledger_lock:
                         ledger.upsert_unit(
                             unit_id,

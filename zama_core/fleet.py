@@ -266,6 +266,17 @@ def clean():
                 p = repo / rel
                 if p.is_file():
                     p.unlink(missing_ok=True)
+    stamp = Path(f'/tmp/zama_air_pull_{repo.name}.ts')
+    now_t = time.time()
+    try:
+        last_t = float(stamp.read_text()) if stamp.is_file() else 0.0
+    except Exception:
+        last_t = 0.0
+    if now_t - last_t >= 600.0:
+        stamp.write_text(str(now_t))
+        rc_f, _, _ = run(['git', 'fetch', '--quiet', 'upstream', 'main'], 25)
+        if rc_f == 0:
+            run(['git', 'reset', '--hard', 'upstream/main'], 15)
 
 def receipt_path():
     for c in (repo / '.pnp' / 'held' / f'{uid}.json', repo / '.pnp' / f'{uid}.json'):

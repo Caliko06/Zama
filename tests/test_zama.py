@@ -133,6 +133,21 @@ class TestRegistryAndSolvers(unittest.TestCase):
         self.assertEqual(s1, s2)
         self.assertIn("<LIST>", s1)
 
+    def test_backlog_hard_staging_gate(self) -> None:
+        from zama_core.race import _is_backlog_hard
+        now = 1796300000.0
+        # 5 hours old hard unit -> stage when stage_hours=2
+        old_hard = {"level": "hard", "posted_at": "2026-12-02T00:00:00Z"}
+        self.assertTrue(_is_backlog_hard(old_hard, 2.0, now=now))
+        self.assertFalse(_is_backlog_hard(old_hard, 0.0, now=now))
+        # Non-hard unit -> never stage (ship immediately!)
+        old_solid = {"level": "solid", "posted_at": "2026-12-02T00:00:00Z"}
+        self.assertFalse(_is_backlog_hard(old_solid, 2.0, now=now))
+        # Fresh hard unit (10 min old) -> ship immediately!
+        from datetime import datetime, timezone
+        fresh_iso = datetime.fromtimestamp(now - 600, tz=timezone.utc).isoformat()
+        self.assertFalse(_is_backlog_hard({"level": "hard", "posted_at": fresh_iso}, 2.0, now=now))
+
 
 class TestRaceAndTUI(unittest.TestCase):
     def test_board_loader_event_log_and_tui_snapshot(self) -> None:
