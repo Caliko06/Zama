@@ -143,6 +143,116 @@ _PR_CACHE_LOCK = threading.Lock()
 _PR_CACHE_TS = 0.0
 _PR_CACHE_UNITS: set[str] = set()
 DEFAULT_DESK_ROW_URL = "https://pequalnp.com/desk/row?gap={unit_id}"
+RACE_REASONS = frozenset({"at_cap", "paused_dead", "resting_after_expiry"})
+
+
+def _is_row_actionable(row: dict[str, Any]) -> bool:
+    """Shipping famfeed.py parity: skip units with open/attached PRs or non-raceable unofferable status."""
+    if row.get("pr_open") or row.get("pr_numbers"):
+        return False
+    if "offerable" in row and row.get("offerable") is False:
+        return str(row.get("reason") or "") in RACE_REASONS
+    return True
+
+
+def _extract_value_k_from_lean(lean_path: Path, row: dict[str, Any] | None = None) -> int | None:
+    """Recover value_k for value-kind units from row or theorem signature on retry."""
+    if isinstance(row, dict) and str(row.get("kind") or "") != "value":
+        return None
+    try:
+        head = lean_path.read_text(encoding="utf-8", errors="replace")[:4000]
+    except OSError:
+        return None
+    m = re.search(r"theorem\s+\S+[\s\S]{0,600}?=\s*(\d+)\b", head)
+    if m:
+        return int(m.group(1))
+    m2 = re.search(r"HasCircuitSize\w*\s+\S+\s+(\d+)\b", head)
+    if m2:
+        return int(m2.group(1))
+    return None
+
+
+def _start_claimed_bg_updater(
+    runs_dir: Path,
+    upstream_repo: str = DEFAULT_UPSTREAM_GH,
+    *,
+    handle: str = "",
+    interval_s: float = 20.0,
+) -> tuple[threading.Event, callable]:
+    """Non-blocking background PR scanner (Shipping claimed.py parity).
+
+    Updates the in-memory claimed set AND writes `runs/claimed.txt` (`<unit_id> <utc_epoch>`)
+    for rival PRs so the live TUI gaprace panel has exact rival timestamps without stalling the poll loop.
+    """
+    stop_ev = threading.Event()
+    lock = threading.Lock()
+    state: dict[str, set[str]] = {"claimed": set()}
+    claimed_txt = runs_dir / "claimed.txt"
+
+    def _refresh_once() -> None:
+        try:
+            proc = subprocess.run(
+                [
+                    "gh", "pr", "list", "-R", upstream_repo,
+                    "--state", "all", "--limit", "400",
+                    "--json", "title,state,createdAt,author",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return
+            prs = json.loads(proc.stdout)
+            claimed: set[str] = set()
+            rival_lines: list[str] = []
+            from datetime import datetime
+            for pr in prs:
+                st = str(pr.get("state", "")).upper()
+                if st == "CLOSED":
+                    continue
+                title = str(pr.get("title", ""))
+                author = str((pr.get("author") or {}).get("login") or "")
+                created = str(pr.get("createdAt") or "")
+                ep = 0
+                if created:
+                    try:
+                        ep = int(datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp())
+                    except Exception:
+                        ep = 0
+                for uid in re.findall(r"\bL-[a-z]+-\d+\b", title):
+                    claimed.add(uid)
+                    if ep > 0 and (not handle or author.lower() != handle.lower()):
+                        rival_lines.append(f"{uid} {ep}")
+            with lock:
+                state["claimed"] = claimed
+            with _PR_CACHE_LOCK:
+                global _PR_CACHE_TS, _PR_CACHE_UNITS
+                _PR_CACHE_UNITS = set(claimed)
+                _PR_CACHE_TS = time.monotonic()
+            if rival_lines:
+                try:
+                    runs_dir.mkdir(parents=True, exist_ok=True)
+                    tmp = claimed_txt.with_suffix(".tmp")
+                    tmp.write_text("\n".join(rival_lines) + "\n", encoding="utf-8")
+                    os.replace(tmp, claimed_txt)
+                except OSError:
+                    pass
+        except Exception:
+            pass
+
+    def _loop() -> None:
+        while not stop_ev.is_set():
+            _refresh_once()
+            stop_ev.wait(interval_s)
+
+    threading.Thread(target=_loop, name="claimed-bg", daemon=True).start()
+
+    def _get() -> set[str]:
+        with lock:
+            return set(state["claimed"])
+
+    return stop_ev, _get
 
 
 def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int = 15) -> set[str]:
@@ -322,7 +432,7 @@ def run_race(
     solve_ahead: bool = True,
     burst_claim: int = 0,
     once: bool = True,
-    poll_s: int = 4,
+    poll_s: float = 1.5,
     board_source: str | None = None,
     skip_claimed: bool = True,
     max_units: int = 0,
@@ -375,10 +485,19 @@ def run_race(
     in_flight: set[str] = set()
     seq_gen = count()
 
-    # Decoupled 3-stage queues: solve_q -> lean_q (FastFirst: smallest .lean first) -> submit_q
+    # Decoupled 3-stage queues: fast_q (fresh + fast solvers, never starved by HARD) +
+    # solve_q (HARD backlog) -> lean_q (FastFirst: smallest .lean first) -> submit_q
+    fast_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
     solve_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
     lean_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
     submit_q: queue.Queue[Any] = queue.Queue()
+
+    n_fast_workers = n_workers if (once or n_workers <= 2) else max(2, n_workers // 2)
+    n_backlog_workers = 0 if (once or n_workers <= 2) else max(1, n_workers - n_fast_workers)
+    claimed_stop_ev: threading.Event | None = None
+    get_claimed_bg = None
+    if skip_claimed and is_live_board and not once:
+        claimed_stop_ev, get_claimed_bg = _start_claimed_bg_updater(cfg.runs_dir, handle=cfg.pnp_handle)
 
     def _finish_inflight(unit_id: str) -> None:
         with in_flight_lock:
@@ -402,13 +521,13 @@ def run_race(
                     pass
         return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
 
-    def _solve_worker(wid: int) -> None:
-        wname = f"w{wid}"
+    def _solve_worker(wid: int, src_q: queue.PriorityQueue[Any], prefix: str = "w") -> None:
+        wname = f"{prefix}{wid}"
         while True:
-            item = solve_q.get()
+            item = src_q.get()
             _prio, _seq, row = item
             if row is None:
-                solve_q.task_done()
+                src_q.task_done()
                 return
             unit_id = row_unit_id(row)
             handed_off = False
@@ -564,7 +683,7 @@ def run_race(
             finally:
                 if not handed_off:
                     _finish_inflight(unit_id)
-                solve_q.task_done()
+                src_q.task_done()
 
     def _lean_worker(lid: int) -> None:
         wname = f"l{lid}"
@@ -736,6 +855,10 @@ def run_race(
                     if sub.rc == 0:
                         status = "submitted"
                         unit_state = "SUBMITTED"
+                        _pr_m = re.search(r"pull/(\d+)|#(\d+)", (sub.stdout or "") + "\n" + (sub.stderr or ""))
+                        if _pr_m:
+                            _pr_n = _pr_m.group(1) or _pr_m.group(2)
+                            submit_detail = f"#{_pr_n} {submit_detail}"
                     else:
                         submit_detail = (sub.stderr.strip() or sub.stdout.strip() or f"submit rc={sub.rc}")[:160]
                         low_err = submit_detail.lower()
@@ -743,7 +866,7 @@ def run_race(
                             status = "pr_exists"
                             unit_state = "PR_EXISTS"
                             next_retry = 0.0
-                        elif any(tok in low_err for tok in ("build failed", "type mismatch", "unknown identifier", "lean timeout", "declaration uses 'sorry'")):
+                        elif any(tok in low_err for tok in ("build failed", "type mismatch", "unknown identifier", "lean timeout", "declaration uses 'sorry'", "no value chosen")):
                             status = "lean_fail"
                             unit_state = "FAILED_PERMANENT"
                             next_retry = 0.0
@@ -783,8 +906,12 @@ def run_race(
                 submit_q.task_done()
 
     threads: list[threading.Thread] = []
-    for i in range(1, n_workers + 1):
-        t = threading.Thread(target=_solve_worker, args=(i,), name=f"solve-{i}", daemon=True)
+    for i in range(1, n_fast_workers + 1):
+        t = threading.Thread(target=_solve_worker, args=(i, fast_q, "f"), name=f"fast-{i}", daemon=True)
+        t.start()
+        threads.append(t)
+    for i in range(1, n_backlog_workers + 1):
+        t = threading.Thread(target=_solve_worker, args=(i, solve_q, "w"), name=f"solve-{i}", daemon=True)
         t.start()
         threads.append(t)
     for i in range(1, n_lean + 1):
@@ -831,6 +958,14 @@ def run_race(
                     lp = Path(str(urow["lean_path"]))
                     if not lp.is_file():
                         continue
+                    saved_row: dict[str, Any] = {}
+                    rp = cfg.runs_dir / uid / f"{uid}.row.json"
+                    if rp.is_file():
+                        try:
+                            saved_row = json.loads(rp.read_text(encoding="utf-8"))
+                        except Exception:
+                            saved_row = {}
+                    vk = _extract_value_k_from_lean(lp, saved_row or None)
                     with in_flight_lock:
                         if uid in in_flight:
                             continue
@@ -844,6 +979,9 @@ def run_race(
                         "proof_hash": sha256_file(lp),
                         "size_bytes": lp.stat().st_size,
                         "total_elapsed_s": 0.0,
+                        "value_k": vk,
+                        "reserved": bool(saved_row.get("reserved")),
+                        "row": saved_row or {"id": uid},
                     })
 
             board_err: str | None = None
@@ -853,7 +991,10 @@ def run_race(
                 board = []
                 board_err = str(e)[:120]
 
-            claimed = fetch_claimed_units_cached() if (skip_claimed and is_live_board and not board_err) else set()
+            if skip_claimed and is_live_board and not board_err:
+                claimed = get_claimed_bg() if get_claimed_bg is not None else fetch_claimed_units_cached()
+            else:
+                claimed = set()
             solver_digests = {s.name: _solver_digest(s.directory) for s in registry.solvers}
             with ledger_lock:
                 done_ids = _already_solved_units(ledger, submit=(submit and not standalone_lean))
@@ -879,7 +1020,7 @@ def run_race(
                 if has_solver and all(uid in failed_by_solver.get(sp.name, set()) for sp in matches):
                     already_solved_count += 1
                     continue
-                if uid in claimed:
+                if uid in claimed or not _is_row_actionable(row):
                     claimed_or_pr_count += 1
                     continue
                 with in_flight_lock:
@@ -939,7 +1080,10 @@ def run_race(
                     if uid in in_flight:
                         continue
                     in_flight.add(uid)
-                solve_q.put((idx, next(seq_gen), row))
+                is_fast = (n_backlog_workers == 0) or (uid in fresh_set) or (not _is_backlog_hard(row, stage_hours))
+                target_q = fast_q if is_fast else solve_q
+                prio = (0 if uid in fresh_set else 1) * 10000 + idx
+                target_q.put((prio, next(seq_gen), row))
                 enqueued += 1
 
             st_code, st_reason = build_poll_reason(
@@ -973,13 +1117,18 @@ def run_race(
             )
 
             if once:
+                fast_q.join()
                 solve_q.join()
                 lean_q.join()
                 submit_q.join()
                 return 0
             time.sleep(poll_s)
     finally:
-        for _ in range(n_workers):
+        if claimed_stop_ev is not None:
+            claimed_stop_ev.set()
+        for _ in range(n_fast_workers):
+            fast_q.put((10**12, next(seq_gen), None))
+        for _ in range(n_backlog_workers):
             solve_q.put((10**12, next(seq_gen), None))
         for _ in range(n_lean):
             lean_q.put((10**12, next(seq_gen), None))

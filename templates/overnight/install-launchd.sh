@@ -14,6 +14,10 @@ sed \
 
 plutil -lint "$DST"
 launchctl bootout "gui/$(id -u)/local.zama-ship" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$DST"
+for _ in 1 2 3 4 5; do
+  launchctl print "gui/$(id -u)/local.zama-ship" >/dev/null 2>&1 || break
+  sleep 1
+done
+launchctl bootstrap "gui/$(id -u)" "$DST" 2>/dev/null || launchctl kickstart -k "gui/$(id -u)/local.zama-ship"
 echo "Installed LaunchAgent: $DST"
 launchctl print "gui/$(id -u)/local.zama-ship" | grep -E '^\s*(state|pid|last exit code) =' || true

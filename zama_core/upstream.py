@@ -240,6 +240,7 @@ class UpstreamBridge:
         unit_id: str | None = None,
         hard: bool = False,
         proof_of: str | None = None,
+        timeout_s: int = 15,
     ) -> tuple[dict[str, Any] | None, CommandResult]:
         args = ["next"]
         if proof_of:
@@ -248,7 +249,7 @@ class UpstreamBridge:
             args += ["--unit", unit_id]
         elif hard:
             args += ["--hard"]
-        res = self._run_desk(args, timeout_s=60)
+        res = self._run_desk(args, timeout_s=timeout_s)
         if res.rc != 0:
             return None, res
         m = re.search(r"\b(L-[a-zA-Z0-9_-]+)\b", res.stdout)
@@ -293,7 +294,7 @@ class UpstreamBridge:
         self,
         unit_id: str,
         lean_file: Path,
-        timeout_s: int = 120,
+        timeout_s: int = 240,
         retries: int = 1,
         unleased: bool = False,
     ) -> CommandResult:
@@ -371,7 +372,7 @@ class UpstreamBridge:
         self,
         unit_id: str,
         lean_file: Path,
-        timeout_s: int = 120,
+        timeout_s: int = 240,
         *,
         value_k: int | str | None = None,
         reserved: bool = False,
@@ -381,7 +382,8 @@ class UpstreamBridge:
         with self._git_lock:
             self._clean_to_main()
             try:
-                if reserved:
+                fast_unleased = reserved or (isinstance(row, dict) and row.get("offerable") is False)
+                if fast_unleased:
                     self._ensure_unleased_receipt(unit_id, lean_file, row)
                     if value_k is not None:
                         self.set_value(unit_id, value_k)

@@ -539,6 +539,25 @@ def cmd_triage(args: argparse.Namespace) -> int:
     return run_triage(cfg, board_source=args.board, once=args.once, poll_s=args.poll)
 
 
+def _run_native_tui(cfg, *, once: bool = False) -> int | None:
+    """Launch compiled zero-crate Rust TUI (1:1 Shipping parity) if available or buildable."""
+    import os
+    import subprocess
+    bin_path = ROOT / "tui" / "zama-tui"
+    src_path = ROOT / "tui" / "src" / "main.rs"
+    rustc = shutil.which("rustc") or (str(Path.home() / ".cargo" / "bin" / "rustc") if (Path.home() / ".cargo" / "bin" / "rustc").is_file() else "")
+    if src_path.is_file() and rustc:
+        need_build = (not bin_path.is_file()) or (src_path.stat().st_mtime > bin_path.stat().st_mtime)
+        if need_build:
+            subprocess.run([rustc, "-O", str(src_path), "-o", str(bin_path)], check=False)
+    if not bin_path.is_file():
+        return None
+    env = os.environ.copy()
+    env["ZAMA_ROOT"] = str(ROOT)
+    cmd = [str(bin_path)] + (["--once"] if once else [])
+    return subprocess.run(cmd, env=env).returncode
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     if getattr(args, "auto", False) and not args.snapshot:
@@ -546,8 +565,14 @@ def cmd_ui(args: argparse.Namespace) -> int:
             return 1
         ensure_supervisor_running(cfg, submit=getattr(args, "submit", False))
     if args.snapshot or not sys.stdout.isatty():
+        rc = _run_native_tui(cfg, once=True)
+        if rc is not None:
+            return rc
         print(render_snapshot_text(cfg))
         return 0
+    rc = _run_native_tui(cfg, once=False)
+    if rc is not None:
+        return rc
     return run_tui(cfg, refresh_s=args.refresh)
 
 
@@ -650,6 +675,9 @@ def cmd_ship(args: argparse.Namespace) -> int:
         print(f"Zama Shipping {state} in background (PIDs in {cfg.runs_dir / 'pids.json'}). Run `./zama ui` to watch.")
         return 0
     if args.snapshot:
+        rc = _run_native_tui(cfg, once=True)
+        if rc is not None:
+            return rc
         print(render_snapshot_text(cfg))
         return 0
     # Interactive: auto-start single-instance detached supervisor if not running, then attach TUI
@@ -663,6 +691,9 @@ def cmd_ship(args: argparse.Namespace) -> int:
         enable_distill=not args.no_distill,
     )
     if sys.stdin.isatty() and sys.stdout.isatty():
+        rc = _run_native_tui(cfg, once=False)
+        if rc is not None:
+            return rc
         return run_tui(cfg, refresh_s=1.0)
     print(render_snapshot_text(cfg))
     return 0
@@ -745,7 +776,7 @@ def main() -> int:
     rcp.add_argument("--no-solve-ahead", action="store_true", help="Use traditional lease-first check/submit instead of solve-ahead")
     rcp.add_argument("--burst-claim", type=int, default=0, help="Pre-claim up to N freshly dropped units on wave arrival (requires --submit)")
     rcp.add_argument("--once", action="store_true", help="Scan board once and exit")
-    rcp.add_argument("--poll", type=int, default=5, help="Board poll interval in seconds")
+    rcp.add_argument("--poll", type=float, default=1.5, help="Board poll interval in seconds")
     rcp.add_argument("--board", help="Local JSON board file or custom board URL")
     rcp.add_argument("--include-claimed", action="store_true", help="Do not skip units with open rival PRs")
     rcp.add_argument("--max-units", type=int, default=0, help="Cap units processed per board pass (0 = unlimited)")
@@ -828,8 +859,8 @@ def main() -> int:
     wp.add_argument("--submit", action="store_true")
     wp.add_argument("--no-autoprobe", action="store_true")
     wp.add_argument("--no-distill", action="store_true")
-    wp.add_argument("--max-rss-mb", type=int, default=8192)
-    wp.add_argument("--max-lean-secs", type=int, default=300)
+    wp.add_argument("--max-rss-mb", type=int, default=13312)
+    wp.add_argument("--max-lean-secs", type=int, default=420)
     wp.add_argument("--interval", type=float, default=5.0)
     wp.add_argument("--guard-only", action="store_true", help="Run one Lean guard sweep and exit")
     wp.add_argument("--dry-run", action="store_true", help="With --guard-only, report without killing")
@@ -842,8 +873,8 @@ def main() -> int:
     shp.add_argument("--submit", action="store_true")
     shp.add_argument("--no-autoprobe", action="store_true")
     shp.add_argument("--no-distill", action="store_true")
-    shp.add_argument("--max-rss-mb", type=int, default=8192)
-    shp.add_argument("--max-lean-secs", type=int, default=300)
+    shp.add_argument("--max-rss-mb", type=int, default=13312)
+    shp.add_argument("--max-lean-secs", type=int, default=420)
     shp.add_argument("--detach", action="store_true", help="Start supervised stack in background without opening TUI")
     shp.add_argument("--snapshot", action="store_true", help="Print one snapshot and exit cleanly")
     shp.set_defaults(func=cmd_ship)

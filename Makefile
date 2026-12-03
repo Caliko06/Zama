@@ -4,7 +4,7 @@ AIR_TARGET ?= $(shell awk -F= '/^ZAMA_FLEET=/{v=$$2; n=split(v,a,","); for(i=1;i
 SSH_KEY ?= $(shell awk -F= '/^ZAMA_SSH_KEY=/{print $$2; exit}' .env 2>/dev/null)
 SSH_OPTS := $(if $(strip $(SSH_KEY)),-i $(SSH_KEY),)
 
-.PHONY: help init build test bench doctor solvers verify-fixture status flush-dry install-overnight sync-air ui ship clean
+.PHONY: help init build tui test bench doctor solvers verify-fixture status flush-dry install-overnight sync-air ui ship clean
 
 help:
 	@echo "Zama targets:"
@@ -26,8 +26,17 @@ help:
 init:
 	$(PYTHON) ./zama init
 
-build:
+build: tui
 	$(PYTHON) ./zama solvers --build
+
+tui:
+	@if command -v rustc >/dev/null 2>&1; then \
+		rustc -O tui/src/main.rs -o tui/zama-tui; \
+	elif [ -x "$$HOME/.cargo/bin/rustc" ]; then \
+		"$$HOME/.cargo/bin/rustc" -O tui/src/main.rs -o tui/zama-tui; \
+	else \
+		echo "[tui] rustc not found; ./zama ui will use Python fallback"; \
+	fi
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
@@ -73,5 +82,5 @@ ship:
 	$(PYTHON) ./zama ship
 
 clean:
-	rm -f solvers/foud6/foud6 solvers/foud6/foud6nb solvers/foud6/foud6split solvers/onerow/minc solvers/onerowl/one_livel solvers/sixl/six_livel solvers/value6/cgp6 solvers/value6/cgp6_fast solvers/value6/lowu_gen solvers/value6/v6front solvers/value7/ub7/cgp7
+	rm -f tui/zama-tui solvers/foud6/foud6 solvers/foud6/foud6nb solvers/foud6/foud6split solvers/onerow/minc solvers/onerowl/one_livel solvers/sixl/six_livel solvers/value6/cgp6 solvers/value6/cgp6_fast solvers/value6/lowu_gen solvers/value6/v6front solvers/value7/ub7/cgp7
 	rm -rf work/ .zama_run/

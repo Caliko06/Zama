@@ -325,9 +325,9 @@ def gap_file():
 
 clean()
 try:
-    unleased = reserved
-    if not reserved and receipt_path() is None:
-        rc_n, out_n, err_n = run(['bash', 'tools/pnp.sh', 'next', '--another', '--proof-of', uid], 45)
+    unleased = reserved or (isinstance(row, dict) and row.get('offerable') is False)
+    if not unleased and receipt_path() is None:
+        rc_n, out_n, err_n = run(['bash', 'tools/pnp.sh', 'next', '--another', '--proof-of', uid], 15)
         low = (out_n + '\\n' + err_n).lower()
         if 'waits for review' in low or 'already proved' in low:
             print(json.dumps({'rc': 1, 'stdout': out_n[-400:], 'stderr': (out_n or err_n)[-400:], 'elapsed_s': time.monotonic() - t0}))
@@ -347,17 +347,17 @@ try:
         dst = repo / gf
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(lean_bytes)
-        rc_c, out_c, err_c = run(['bash', 'tools/pnp.sh', 'check', uid], 260)
+        rc_c, out_c, err_c = run(['bash', 'tools/pnp.sh', 'check', uid], 360)
         if rc_c != 0:
             print(json.dumps({'rc': rc_c, 'stdout': out_c[-500:], 'stderr': err_c[-500:], 'elapsed_s': time.monotonic() - t0}))
             sys.exit(0)
     cmd = ['bash', 'tools/pnp.sh', 'submit', uid] + (['--unleased'] if unleased else [])
-    rc_s, out_s, err_s = run(cmd, 150)
+    rc_s, out_s, err_s = run(cmd, 240)
     if rc_s != 0 and not unleased:
         low_s = (out_s + '\\n' + err_s).lower()
         if 'lease' in low_s or 'held by' in low_s or '--unleased' in low_s:
             ensure_receipt()
-            rc_s, out_s, err_s = run(['bash', 'tools/pnp.sh', 'submit', uid, '--unleased'], 150)
+            rc_s, out_s, err_s = run(['bash', 'tools/pnp.sh', 'submit', uid, '--unleased'], 240)
     print(json.dumps({'rc': rc_s, 'stdout': out_s[-500:], 'stderr': err_s[-500:], 'elapsed_s': time.monotonic() - t0}))
 finally:
     clean()
