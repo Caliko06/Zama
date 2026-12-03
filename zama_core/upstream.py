@@ -222,7 +222,7 @@ class UpstreamBridge:
     ) -> tuple[dict[str, Any] | None, CommandResult]:
         args = ["next"]
         if proof_of:
-            args += ["--proof-of", proof_of]
+            args += ["--another", "--proof-of", proof_of]
         elif unit_id:
             args += ["--unit", unit_id]
         elif hard:
@@ -303,6 +303,20 @@ class UpstreamBridge:
         """Register the exact computed VALUE for a value-kind unit via tools/pnp.sh value."""
         return self._run_desk(["value", unit_id, str(value_k)], timeout_s=timeout_s)
 
+    def _ensure_unleased_receipt(self, unit_id: str, lean_file: Path, row: dict[str, Any] | None) -> None:
+        if self._receipt_path(unit_id) is not None:
+            return
+        if not (self.pnp_repo / "lean" / "PEqualNP").is_dir():
+            return
+        gap = dict(row) if isinstance(row, dict) else {"id": unit_id}
+        if not gap.get("file"):
+            gap["file"] = f"lean/PEqualNP/Outside/{lean_file.name}"
+        if not gap.get("module"):
+            gap["module"] = f"PEqualNP.Outside.{lean_file.stem}"
+        rp = self.pnp_repo / ".pnp" / f"{unit_id}.json"
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps({"gap": gap}, indent=1), encoding="utf-8")
+
     def submit_ahead(
         self,
         unit_id: str,
@@ -311,18 +325,21 @@ class UpstreamBridge:
         *,
         value_k: int | str | None = None,
         reserved: bool = False,
+        row: dict[str, Any] | None = None,
     ) -> CommandResult:
         """Solve-ahead submit: clean main, lease/value, copy+check, submit, return to main."""
         with self._git_lock:
             self._clean_to_main()
             try:
                 if reserved:
+                    self._ensure_unleased_receipt(unit_id, lean_file, row)
                     if value_k is not None:
                         self.set_value(unit_id, value_k)
                     return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
                 if not self.has_local_lease(unit_id):
                     _row, lease_res = self.next_unit(proof_of=unit_id)
                     if lease_res.rc != 0:
+                        self._ensure_unleased_receipt(unit_id, lean_file, row)
                         if value_k is not None:
                             self.set_value(unit_id, value_k)
                         return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
@@ -335,7 +352,8 @@ class UpstreamBridge:
                 if res.rc == 0:
                     return res
                 err_blob = (res.stderr + "\n" + res.stdout).lower()
-                if "lease" in err_blob or "held by" in err_blob:
+                if "lease" in err_blob or "held by" in err_blob or "--unleased" in err_blob:
+                    self._ensure_unleased_receipt(unit_id, lean_file, row)
                     return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
                 return res
             finally:

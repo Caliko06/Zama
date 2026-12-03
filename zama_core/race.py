@@ -594,6 +594,7 @@ def run_race(
                             job["lean_path"],
                             value_k=job.get("value_k"),
                             reserved=bool(job.get("reserved")),
+                            row=job.get("row"),
                         )
                         if solve_ahead
                         else bridge.submit(unit_id, job["lean_path"])
