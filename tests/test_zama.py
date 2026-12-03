@@ -140,9 +140,10 @@ class TestRegistryAndSolvers(unittest.TestCase):
         old_hard = {"level": "hard", "posted_at": "2026-12-02T00:00:00Z"}
         self.assertTrue(_is_backlog_hard(old_hard, 2.0, now=now))
         self.assertFalse(_is_backlog_hard(old_hard, 0.0, now=now))
-        # Non-hard unit -> never stage (ship immediately!)
+        # Old non-hard unit nobody touched -> gatekeep; one someone holds -> ship immediately
         old_solid = {"level": "solid", "posted_at": "2026-12-02T00:00:00Z"}
-        self.assertFalse(_is_backlog_hard(old_solid, 2.0, now=now))
+        self.assertTrue(_is_backlog_hard(old_solid, 2.0, now=now))
+        self.assertFalse(_is_backlog_hard({**old_solid, "held": 1, "holders": ["x"]}, 2.0, now=now))
         # Fresh hard unit (10 min old) -> ship immediately!
         from datetime import datetime, timezone
         fresh_iso = datetime.fromtimestamp(now - 600, tz=timezone.utc).isoformat()
