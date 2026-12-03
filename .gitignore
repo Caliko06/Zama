@@ -38,3 +38,5 @@ solvers/t2b/vendor/minckt
 solvers/t2b/vendor/v4_gen
 solvers/t2b/vendor/sa6_dec
 solvers/onenot8/vendor/on8s/work/
+solvers/optimal6/vendor/ra/cgp6_fast
+solvers/optimal6/vendor/ra/cgp6_notcap

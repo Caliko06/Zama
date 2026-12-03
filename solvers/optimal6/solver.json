@@ -1,0 +1,10 @@
+{
+  "name": "optimal6",
+  "family": "optimal6",
+  "description": "EXPERIMENTAL 6-input optimal circuit with depth or NOT bound (0/109 in production on 2026-12-03)",
+  "match_regex": "^An optimal \\d+-gate circuit (?:of depth at most \\d+ )?for six-input table \\d+",
+  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+  "build": ["sh", "-c", "clang++ -O3 -std=c++17 -pthread vendor/ra/cgp6_fast.cpp -o vendor/ra/cgp6_fast && clang++ -O3 -std=c++17 -pthread vendor/ra/cgp6_notcap.cpp -o vendor/ra/cgp6_notcap"],
+  "priority": 10,
+  "timeout_s": 40
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.pnp-llmprove</string>
+  <key>ProgramArguments</key><array><string>/opt/homebrew/bin/python3.15</string><string>-I</string><string>llmprove.py</string></array>
+  <key>WorkingDirectory</key><string>/Users/angeldamian/pequalnp-auto/pipeline</string>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/Users/angeldamian/.local/bin:/Users/angeldamian/.elan/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string><key>HOME</key><string>/Users/angeldamian</string></dict>
+  <key>StandardOutPath</key><string>/Users/angeldamian/pequalnp-auto/pipeline/llmprove.log</string>
+  <key>StandardErrorPath</key><string>/Users/angeldamian/pequalnp-auto/pipeline/llmprove.log</string>
+</dict></plist>
