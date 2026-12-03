@@ -1,6 +1,11 @@
-# race/: the L-lib first-PR lane (reference copy)
+# race/: the L-lib first-PR lane & parallel fast-blaster (reference copy)
 
-Copied 2026-12-03 from pequalnp-auto/pipeline, where it runs (launchd). These files expect that layout (llm_q/, ~/pnp-slots/s3/lean, gh auth, the Caliko06 fork); they do not run from this folder as is. Unlike Zama's solvers, llmprove uses Claude for units no tactic closes.
+Synced 2026-12-03 from `pequalnp-auto/pipeline` (1:1 parity for `fastpr.py`, `llmprove.py`, and `fastblast.py`). These files expect that layout (`llm_q/`, `~/pnp-slots/s3/lean` or canonical `~/pnp-cal/lean`, `gh auth`, the `Caliko06` fork); they do not run from this folder as is.
+
+## 2026-12-03 upgrades synced here
+- **`fastblast.py`:** Reusable parallel Air/Mini wave blaster (`python3 fastblast.py <family> [--limit N] [--workers W] [--where air|mini] [--order pts|asc|desc] [--dry-run]`), using REST open-PR snapshot + direct `lean -j 1 -M 4500` + `fastpr.open_pr()` + `families.load_auto_families()`.
+- **`llmprove.py`:** Direct `lean -j 1 -M 4500` with cached canonical `LEAN_PATH` (4.8x faster on Mini, 1.0-1.6 s warm on Air, saves 689 MB/worker); 5 s REST open-PR `rival_pr()` cache (eliminates GraphQL `search` 30/min false `RIVAL`s); unified `403 secondary rate` cooldown handling; removed dead Claude profiles.
+- **`fastpr.py`:** Persistent HTTP/1.1 keep-alive connection, `0.8 s` serialized pull lock, 60 s `403 secondary rate` cooldown, automatic `401` token refresh, `409`/5xx retry.
 
 ## L-lib race lane (llmprove) — what wins and why (measured 2026-12-03)
 

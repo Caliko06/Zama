@@ -1,0 +1,14 @@
+{
+  "name": "miskill",
+  "family": "mis-refute",
+  "description": "Eight-vertex MIS partial function refute for |MIS(G)| <= 8, k <= 3 via two_deg3_kill certificate (38 KB, ~21s Lean RC=0)",
+  "match_regex": "Eight-vertex [0-9 -]+: MIS partial function needs more than 3 monotone ANDs",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 25,
+  "priority": 80
+}

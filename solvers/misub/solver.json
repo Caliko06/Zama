@@ -1,0 +1,14 @@
+{
+  "name": "misub",
+  "family": "mis-ub",
+  "description": "Eight-vertex MIS partial function monotone upper-bound witness via kissat SAT encoding",
+  "match_regex": "Eight-vertex [0-9 -]+: MIS partial function has a monotone circuit with at most \\d+ ANDs",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30,
+  "priority": 75
+}

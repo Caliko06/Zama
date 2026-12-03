@@ -9,21 +9,41 @@ The author is "Angel Damian" with the account's noreply address, so Shipping cou
 
     python3 fastpr.py --selftest     tree + commit + ref on the fork, then delete the ref; prints the timing
 """
-import base64, json, os, subprocess, sys, threading, time, urllib.request, urllib.error
+import base64, http.client, json, os, subprocess, sys, threading, time
 UP, FORK, US, UID = "open-goat/pequalnp-proofs", "Caliko06/pequalnp-proofs", "Caliko06", 215410974
 AUTHOR = {"name": "Angel Damian", "email": f"{UID}+{US}@users.noreply.github.com"}
 TOKEN = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
-_main = {"at": 0.0, "sha": "", "tree": ""}; _lock = threading.Lock()
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json",
+           "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "pnp-fastpr", "Content-Type": "application/json"}
+_main = {"at": 0.0, "sha": "", "tree": ""}; _lock = threading.Lock(); _tls = threading.local()
+
+def _conn():
+    c = getattr(_tls, "c", None)
+    if c is None:
+        c = http.client.HTTPSConnection("api.github.com", timeout=20)
+        _tls.c = c
+    return c
+
+def _refresh_token():
+    tok = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+    if tok: HEADERS["Authorization"] = f"Bearer {tok}"
 
 def api(method, path, body=None):
-    req = urllib.request.Request("https://api.github.com/" + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            t = r.read(); return r.status, (json.loads(t) if t else {})
-    except urllib.error.HTTPError as e:
-        try: return e.code, json.loads(e.read() or b"{}")
-        except ValueError: return e.code, {}
+    data = json.dumps(body).encode() if body is not None else None
+    for attempt in range(2):
+        try:
+            c = _conn()
+            c.request(method, "/" + path.lstrip("/"), body=data, headers=HEADERS)
+            r = c.getresponse()
+            raw = r.read()
+            if r.status == 401 and attempt == 0:
+                _refresh_token(); continue
+            return r.status, (json.loads(raw) if raw else {})
+        except Exception:
+            try: _tls.c.close()
+            except Exception: pass
+            _tls.c = None
+            if attempt == 1: raise
 
 def sync():
     """Fast-forward the fork's main to upstream (the fork must hold the objects the new tree/commit point at)."""
@@ -55,30 +75,27 @@ def branch_commit(branch, path, content, message):
     if s not in (200, 201): raise RuntimeError(f"ref {s} {str(r)[:160]}")
     return c["sha"]
 
-READY = set(); _gate = {}   # branches already pointing at a recent main (made before their unit is posted: ids are sequential)
-
-def prepare(units, pace=0.8):
-    """Create branch <unit> = fork main for ids not on the board yet, so sending is 2 calls (contents PUT + pull).
-    pace keeps ref creation under GitHub's 80 writes/minute."""
-    sha, _ = main_head()
-    for u in units:
-        if u in READY: continue
-        time.sleep(pace)
-        s, _ = api("POST", f"repos/{FORK}/git/refs", {"ref": f"refs/heads/{u}", "sha": sha})
-        if s in (201, 422): READY.add(u)   # 422: exists already (fine: contents PUT commits on top of it)
+READY = set(); _gate = {}   # branches created on demand before put_file
 
 def put_file(branch, path, content):
     body = {"message": branch, "content": base64.b64encode(content.encode()).decode(), "branch": branch, "author": AUTHOR, "committer": AUTHOR}
-    s, r = api("PUT", f"repos/{FORK}/contents/{path}", body)
-    if s == 422:   # the branch already holds this path (an earlier try): update it in place
-        s2, cur = api("GET", f"repos/{FORK}/contents/{path}?ref={branch}")
-        if s2 == 200: s, r = api("PUT", f"repos/{FORK}/contents/{path}", {**body, "sha": cur["sha"]})
-    if s not in (200, 201): raise RuntimeError(f"contents {s} {str(r)[:160]}")
+    for _ in range(2):
+        s, r = api("PUT", f"repos/{FORK}/contents/{path}", body)
+        if s == 422:   # the branch already holds this path (an earlier try): update it in place
+            s2, cur = api("GET", f"repos/{FORK}/contents/{path}?ref={branch}")
+            if s2 == 200: s, r = api("PUT", f"repos/{FORK}/contents/{path}", {**body, "sha": cur["sha"]})
+        if s in (200, 201): return
+        if s not in (409, 500, 502, 503): break
+        time.sleep(0.5)
+    raise RuntimeError(f"contents {s} {str(r)[:160]}")
+
+_pull_lock = threading.Lock(); _last_pull = [0.0]; _block_until = [0.0]
 
 def open_pr(unit, path, content, lease_id=None, gate=None):
-    """Returns the PR number (None when gate() says stop). Branch = fork main (premade when possible), the file
-    through the contents API (no tree call: base_tree on this repo timed out, 4 of 9 sends at 16:44Z), then the pull.
-    gate: called right before the pull; a True answer (rival PR appeared) stops the send."""
+    """Returns the PR number (None when gate() says stop). Serializes content-creation bursts (~0.8s spacing)
+    to stay under GitHub's secondary rate limit (80 writes/min, no concurrent mutations)."""
+    if time.time() < _block_until[0]:
+        raise RuntimeError(f"pull 403 secondary rate limit cooldown ({_block_until[0]-time.time():.0f}s left)")
     if unit not in READY:
         sha, _ = main_head()
         api("POST", f"repos/{FORK}/git/refs", {"ref": f"refs/heads/{unit}", "sha": sha}); READY.add(unit)
@@ -86,11 +103,21 @@ def open_pr(unit, path, content, lease_id=None, gate=None):
     if gate:   # the final rival check runs while the file is being committed (saves ~1 s)
         g = threading.Thread(target=lambda: _gate.__setitem__(unit, gate())); g.start()
     put_file(unit, path, content)
-    if g: g.join(); 
+    if g: g.join()
     if g and _gate.pop(unit, True): return None
-    s, p = api("POST", f"repos/{UP}/pulls", {"title": unit, "head": f"{US}:{unit}", "base": "main", "body": f"Lease: {lease_id}\n" if lease_id else ""})
-    if s != 201: raise RuntimeError(f"pull {s} {str(p)[:200]}")
-    return p["number"]
+    with _pull_lock:
+        wait = 0.8 - (time.time() - _last_pull[0])
+        if wait > 0: time.sleep(wait)
+        for _ in range(2):
+            s, p = api("POST", f"repos/{UP}/pulls", {"title": unit, "head": f"{US}:{unit}", "base": "main", "body": f"Lease: {lease_id}\n" if lease_id else ""})
+            _last_pull[0] = time.time()
+            if s == 201: return p["number"]
+            if s == 403 and "secondary rate limit" in str(p).lower():
+                _block_until[0] = time.time() + 60
+                raise RuntimeError(f"pull 403 secondary rate limit (cooling 60s)")
+            if s not in (500, 502, 503): break
+            time.sleep(0.5)
+    raise RuntimeError(f"pull {s} {str(p)[:200]}")
 
 def close_pr(n, why):
     api("POST", f"repos/{UP}/issues/{n}/comments", {"body": f"Closed by the sender: {why}"})

@@ -273,15 +273,53 @@ class UpstreamBridge:
             shutil.copy2(lean_file, dst)
         return self._run(["check", unit_id], timeout_s=timeout_s)
 
-    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 360) -> CommandResult:
-        """Verify a standalone .lean file directly using upstream Lean toolchain (no desk lease needed)."""
-        t0 = time.monotonic()
-        lean_dir = self.pnp_repo / "lean"
+    def _resolve_lean_env(self, lean_dir: Path) -> tuple[str, dict[str, str]] | None:
+        """Resolve direct `lean` binary + cached LEAN_PATH once per lean_dir (skips 689 MB `lake` overhead)."""
+        cache = getattr(self, "_lean_env_cache", None)
+        if cache is None:
+            cache = {}
+            self._lean_env_cache = cache
+        key = str(lean_dir.resolve())
+        if key in cache:
+            return cache[key]
+        base_env = self._env()
         try:
             proc = subprocess.run(
-                ["lake", "env", "lean", str(lean_file.resolve())],
+                ["lake", "env", "sh", "-c", 'printf "%s\\n%s\\n" "$(command -v lean)" "$LEAN_PATH"'],
+                cwd=key,
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+            if proc.returncode == 0 and len(lines) >= 2 and os.path.isfile(lines[0]):
+                env = dict(base_env)
+                env["LEAN_PATH"] = lines[1]
+                cache[key] = (lines[0], env)
+                return cache[key]
+        except Exception:
+            pass
+        cache[key] = None
+        return None
+
+    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 360) -> CommandResult:
+        """Verify a standalone .lean file directly using cached LEAN_PATH + `lean -j 1 -M 4500` (fallback: `lake env lean`)."""
+        t0 = time.monotonic()
+        lean_dir = self.pnp_repo / "lean"
+        mem_mb = os.environ.get("ZAMA_LEAN_MEM_MB", "4500")
+        resolved = self._resolve_lean_env(lean_dir)
+        if resolved is not None:
+            lean_bin, env = resolved
+            cmd = [lean_bin, "-j", "1", "-M", str(mem_mb), str(lean_file.resolve())]
+        else:
+            env = self._env()
+            cmd = ["lake", "env", "lean", str(lean_file.resolve())]
+        try:
+            proc = subprocess.run(
+                cmd,
                 cwd=str(lean_dir),
-                env=self._env(),
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,

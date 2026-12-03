@@ -33,6 +33,18 @@ Lessons from running a private pipeline (the same method as Zama) from 2026-11-2
 
 - `clb` mask+complement monotone units: CGP 2x20 s and kissat 1,200-1,500 s with symmetry breaking stayed UNKNOWN.
 - Seven-input values: the old elimination route only works when an elimination is tight. The direct seven-input route with a native-compiled oracle (`lean -c`, under 1 s per query vs 30 s with `lean --run`) is what worked.
+- `Rectangles` (`PG(2,4)` 21x21, 168 hyperovals, `K = 14`): converged to `best_uncov = 2` across 210M WalkSAT moves and hyperoval SA.
+- `Edge function` `L-meta-9755` (10v/14e, `<= 18` gates): 20 gates monotone by hand; 1.52B CGP iters plateaued at `err = 8/1024`; CEGAR-SAT timed out at round 2.
+- `Ten-vertex C4-free` refute twins (`K = |E| + |VC| - 1`): 0/30 across random + star-seeded CGP; `prove` (`solvers/c4eng`) is the true side.
+- `foud6_anynot` `vmax >= 15`: `ra/cgp6_anynot` finds `k = 14` witnesses, but `ra/foud6` bitLane DAG hits `CELL_FULL K=13 L=32 ab=1` even at 8M nodes (21 s); needs `LiveL`/`notBudget` representation (`foud6nb`).
+- `misub` `k = 3`: 200/200 UNSAT (the refute twins are true; `misref8`, `mis8cube`, `miskill`, and `misrup` cover them).
+
+## Lean direct invocation & GitHub API limits (measured 2026-12-03)
+
+- **Skip `lake env` per verification:** `lake env lean` keeps a ~689 MB `lake` process resident and adds ~14 s startup overhead on Mini (`17.6 s -> 3.66 s` direct `lean -j 1`, and `1.02-1.6 s` warm on Air with shared `.olean` inodes). `zama_core/upstream.py` (`check_standalone_lean`) and `race/llmprove.py` / `race/fastblast.py` resolve `LEAN_PATH` once and invoke `lean -j 1 -M 4500` directly.
+- **Memory ceiling:** `3072 MB` caused a false `lean::memory_exception` on valid 3.5 GB `L-lib-11448`; default raised to `4500 MB` (`ZAMA_LEAN_MEM_MB` / `LLM_LEAN_MEM_MB`).
+- **GitHub REST vs GraphQL `search`:** REST `GET /repos/.../pulls?state=open&per_page=100` has a 5,000 req/h quota, whereas GraphQL `search(...)` caps at 30 req/min and bursts cause false rival hits. Use a 5 s REST open-PR cache (`race/llmprove.py`, `race/fastblast.py`).
+- **PR creation cap:** GitHub enforces ~80 writes/min and ~500 PRs/h per account (`403 secondary rate limit`). Serialize `pulls` creation (`0.8 s` lock), refresh expired `401` tokens automatically, and enter a 60 s cooldown on `"secondary rate"` (`race/fastpr.py`).
 
 ## Sizing workers
 

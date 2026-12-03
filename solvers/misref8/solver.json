@@ -1,0 +1,14 @@
+{
+  "name": "misref8",
+  "family": "mis-refute",
+  "description": "Eight-vertex MIS partial function refute via pigeonhole |MIS(G)| > 2^k (misref.lean)",
+  "match_regex": "Eight-vertex [\\d\\- ]+: MIS partial function needs more than \\d+ monotone ANDs",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30,
+  "priority": 90
+}

@@ -2,7 +2,7 @@
   "name": "foud6lb",
   "family": "L-meta-6x6-lb",
   "description": "6x6 lower bound child units (unrestricted NOT or at most one NOT): ra/foud6 lower-bound-only DAG (FOUD6_LB) split into <=2000-node kernel chunks",
-  "match_regex": "Prove a \\d+-gate lower bound for six-by-six table \\d+ with (?:unrestricted NOT gates|at most one NOT gate)",
+  "match_regex": "(?:Prove a \\d+-gate lower bound for six-by-six table \\d+ with (?:unrestricted NOT gates|at most one NOT(?: gate)?)|(?:[A-Z][a-z]+|\\d+) gates are necessary to read six-by-six table \\d+ with (?:one NOT allowed|at most one NOT(?: gate)?|unrestricted NOT gates))",
   "build": [
     "sh",
     "-c",

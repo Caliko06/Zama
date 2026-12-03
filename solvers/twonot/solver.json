@@ -1,0 +1,14 @@
+{
+  "name": "twonot",
+  "family": "twonot",
+  "description": "Six-input table requires at least two NOT gates via 4-point monotone-chain obstruction (twonot_ref.lean)",
+  "match_regex": "Six-input table \\d+ requires at least two NOT gates",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 25,
+  "priority": 80
+}

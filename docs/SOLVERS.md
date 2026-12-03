@@ -134,6 +134,36 @@ When the desk splits a hard value unit, it posts the two halves as separate unit
 - **Units:** "Partial-function AND count of the graph on N vertices with edges ...: every circuit has at least k gates."
 - **Method:** a circuit with C AND gates separates at most 2^C maximal independent sets, so |MIS(G)| > 2^(k-1) gives the bound. The generic lemma is `andcount.lean`, and the exact MIS set is checked by `decide`.
 
+## Eight-vertex MIS & NOT-gate refuters (2026-12-03 wave)
+
+### `misref8`
+- **Units:** "Eight-vertex <edges>: MIS partial function needs more than k monotone ANDs" (refute).
+- **Method:** pigeonhole obstruction (`|MIS(G)| > 2^k`) via `templates/misref.lean` + exact MIS finset checked by `decide`. Verified on 183 PRs (`5,623 pts`) on 2026-12-03.
+
+### `mis8cube`
+- **Units:** "Eight-vertex <edges>: MIS partial function needs more than 3 monotone ANDs" (refute, `|MIS(G)| = 8`).
+- **Method:** bijective hypercube-3 all-active obstruction (`refute_of_mis8_cube`, `templates/mis8cube.lean`). `active_flip_inactive` proves every gate is active on every MIS, reducing refutation to 840 canonical hypercube-3 labelings checked via Horner `bvMask` + `noCubeCover` (`decide +kernel`, ~14 s Lean RC=0, 0 warnings). Unlocks 100% (386/386) of `|MIS| = 8` refute units; verified on 184 PRs (`~5,850 pts`) on 2026-12-03.
+
+### `miskill`
+- **Units:** "Eight-vertex <edges>: MIS partial function needs more than 3 monotone ANDs" (refute, `|MIS(G)| <= 8`).
+- **Method:** generic `two_deg3_kill` obstruction + certificate (`templates/miskill_ref_head.lean`, ~38 KB). Verified on `L-meta-137275` (Lean RC=0 in 21 s).
+
+### `misrup`
+- **Units:** "Eight-vertex <edges>: MIS partial function needs more than 3 monotone ANDs" (refute, `|MIS(G)| <= 8`, fallback when `misref8`/`mis8cube`/`miskill` do not apply).
+- **Method:** row core + `cadical` LRAT proof trimmed from the empty clause + packed RUP-in-Lean trace (`templates/misrup_ref.lean`, <512 KB preflight cap). Verified on `L-meta-137093` (417 KB, Lean RC=0 in 31 s).
+
+### `misub`
+- **Units:** "Eight-vertex <edges>: MIS partial function has a monotone circuit with at most k ANDs" (prove).
+- **Method:** `kissat` SAT encoding emitting a monotone circuit witness. Note: `k = 3` was 200/200 UNSAT on the 2026-12-03 board (meaning the refute twins are true).
+
+### `twonot`
+- **Units:** "Six-input table T requires at least two NOT gates".
+- **Method:** four-point monotone-chain obstruction (`two_not_floor`, `templates/twonot_ref.lean`).
+
+### `c4eng`
+- **Units:** "Ten-vertex C4-free <edges>: fan-in-two AND/OR/NOT circuit needs at least N gates" (prove, `N <= 16`).
+- **Method:** `Sol`/`Live` gate-elimination search engine (`templates/c4eng.lean`). Verified on `L-meta-136112` (`N = 16`, Lean RC=0 in 147 s).
+
 ## Set and cover problems
 
 ### `cover6`

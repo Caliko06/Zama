@@ -1,0 +1,14 @@
+{
+  "name": "misrup",
+  "family": "mis-refute",
+  "description": "Eight-vertex MIS partial function refute for |MIS(G)| <= 8, k <= 3 via cadical LRAT trimmed RUP-in-Lean trace (<512 KB, ~31s Lean RC=0)",
+  "match_regex": "Eight-vertex [0-9 -]+: MIS partial function needs more than 3 monotone ANDs",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 150,
+  "priority": 70
+}

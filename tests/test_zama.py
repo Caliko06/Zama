@@ -174,7 +174,7 @@ class TestRaceAndTUI(unittest.TestCase):
                 snap = render_snapshot_text(cfg)
                 self.assertIn("ZAMA SHIPPING", snap)
                 self.assertIn("L-fixture-1", snap)
-                self.assertIn("solvers=21", snap)
+                self.assertIn(f"solvers={len(SolverRegistry(ROOT / 'solvers').solvers)}", snap)
             finally:
                 if old_led is None:
                     os.environ.pop("ZAMA_LEDGER", None)
@@ -895,6 +895,24 @@ class TestSolverGateCLI(unittest.TestCase):
                                capture_output=True, text=True, timeout=60)
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertIn("statement mismatch", p.stdout)
+
+    def test_2026_12_03_parity_solvers_registered_and_match_titles(self) -> None:
+        reg = SolverRegistry(ROOT / "solvers")
+        by_name = {s.name: s for s in reg.solvers}
+        expected = [
+            ("misref8", "Eight-vertex 0-1 1-2 2-3: MIS partial function needs more than 3 monotone ANDs"),
+            ("mis8cube", "Eight-vertex 0-1 1-2 2-3: MIS partial function needs more than 3 monotone ANDs"),
+            ("miskill", "Eight-vertex 0-1 1-2 2-3: MIS partial function needs more than 3 monotone ANDs"),
+            ("misrup", "Eight-vertex 0-1 1-2 2-3: MIS partial function needs more than 3 monotone ANDs"),
+            ("misub", "Eight-vertex 0-1 1-2 2-3: MIS partial function has a monotone circuit with at most 3 ANDs"),
+            ("twonot", "Six-input table 123456 requires at least two NOT gates"),
+            ("c4eng", "Ten-vertex C4-free 0-1 1-2 2-3: fan-in-two AND/OR/NOT circuit needs at least 15 gates"),
+            ("foud6lb", "Fourteen gates are necessary to read six-by-six table 123456 with one NOT allowed"),
+        ]
+        for name, title in expected:
+            self.assertIn(name, by_name, f"Missing solver {name}")
+            matches = [s.name for s in reg.match({"id": "L-test-1", "title": title})]
+            self.assertIn(name, matches, f"Solver {name} did not match {title!r} (matched={matches})")
 
 if __name__ == "__main__":
     unittest.main()
