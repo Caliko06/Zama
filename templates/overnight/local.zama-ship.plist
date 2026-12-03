@@ -18,7 +18,7 @@
     <string>--workers</string>
     <string>8</string>
     <string>--lean-slots</string>
-    <string>2</string>
+    <string>1</string>
     <string>--submit-slots</string>
     <string>4</string>
     <string>--submit</string>

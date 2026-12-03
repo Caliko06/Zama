@@ -1,0 +1,15 @@
+{
+  "name": "onenot8",
+  "family": "onenot8",
+  "description": "8-vertex edge function 1-NOT-saves-nothing prove solver",
+  "match_regex": "^At fan-in two, one NOT gate saves nothing on edges",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "build": [],
+  "priority": 65,
+  "timeout_s": 120
+}

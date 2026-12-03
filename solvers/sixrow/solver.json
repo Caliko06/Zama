@@ -1,0 +1,19 @@
+{
+  "name": "sixrow",
+  "family": "sixrow",
+  "description": "Six-by-six monotone one-active-row-and-column value solver (homomorphic projection + BST DAG)",
+  "match_regex": "^Six-by-six table \\d+ on one active row and one active column needs exactly VALUE",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "build": [
+    "sh",
+    "-c",
+    "clang++ -O3 -std=c++17 ra/minc6p.cpp -o ra/minc6p"
+  ],
+  "priority": 38,
+  "timeout_s": 35
+}

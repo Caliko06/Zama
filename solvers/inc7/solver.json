@@ -1,0 +1,15 @@
+{
+  "name": "inc7",
+  "family": "inc7",
+  "description": "Increasing 7-input function circuit solver (gate elimination + monotone CGP + native kids search)",
+  "match_regex": "^Increasing seven-input function with table \\d+: each fan-in-two AND/OR/NOT circuit",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "build": [],
+  "priority": 45,
+  "timeout_s": 75
+}

@@ -158,7 +158,7 @@ class TestRaceAndTUI(unittest.TestCase):
                 snap = render_snapshot_text(cfg)
                 self.assertIn("ZAMA SHIPPING", snap)
                 self.assertIn("L-fixture-1", snap)
-                self.assertIn("solvers=13", snap)
+                self.assertIn("solvers=17", snap)
             finally:
                 if old_led is None:
                     os.environ.pop("ZAMA_LEDGER", None)

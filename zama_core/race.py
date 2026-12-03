@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
-from .fleet import FleetHealth, parse_fleet_spec, run_remote_solver, select_node
+from .fleet import FleetHealth, RemoteSubmitBridge, parse_fleet_spec, run_remote_solver, select_node
 from .ledger import Ledger, Receipt, sha256_file, sha256_text
 from .registry import SolverRegistry, row_statement_text, row_unit_id
 from .status import build_poll_reason, write_runtime_status
@@ -312,13 +312,14 @@ def run_race(
     n_workers = max(1, workers or min(os.cpu_count() or 4, 8))
     n_lean = max(1, lean_slots or 1)
     n_submit = max(1, submit_slots)
+    is_live_board = not (board_source and Path(board_source).is_file())
     fleet = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
 
     registry = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
     lean_sem = threading.Semaphore(n_lean)
     slot_raw = os.environ.get("ZAMA_SLOTS", "").strip()
     slot_paths = [Path(p.strip()).expanduser() for p in slot_raw.split(",") if p.strip()] if slot_raw else []
-    slot_bridges: list[UpstreamBridge] = []
+    slot_bridges: list[Any] = []
     for sp in slot_paths:
         b = UpstreamBridge(sp, handle=cfg.pnp_handle, model=cfg.pnp_model, lean_sem=lean_sem)
         if b.is_ready()[0]:
@@ -330,6 +331,14 @@ def run_race(
         return 1
     if not slot_bridges:
         slot_bridges = [bridge]
+    # Air / remote check+submit lanes (Shipping airship.py 1:1 parity): independent remote CPU/RAM
+    air_slots_raw = os.environ.get("ZAMA_AIR_SLOTS", "").strip()
+    remote_nodes = [n for n in fleet if not n.is_local]
+    if air_slots_raw and remote_nodes and is_live_board:
+        air_node = remote_nodes[0]
+        for rpath in (p.strip() for p in air_slots_raw.split(",") if p.strip()):
+            slot_bridges.append(RemoteSubmitBridge(air_node, rpath, handle=cfg.pnp_handle, model=cfg.pnp_model))
+        n_submit = max(n_submit, len(slot_bridges))
 
     events = EventLog(cfg.runs_dir / "events.jsonl")
     ledger_lock = threading.Lock()
@@ -343,7 +352,6 @@ def run_race(
     in_flight_lock = threading.Lock()
     in_flight: set[str] = set()
     seq_gen = count()
-    is_live_board = not (board_source and Path(board_source).is_file())
 
     # Decoupled 3-stage queues: solve_q -> lean_q (FastFirst: smallest .lean first) -> submit_q
     solve_q: queue.PriorityQueue[Any] = queue.PriorityQueue()
@@ -631,8 +639,8 @@ def run_race(
                 lean_q.task_done()
 
     def _submit_worker(sid: int) -> None:
-        wname = f"s{sid}"
         slot_bridge = slot_bridges[(sid - 1) % len(slot_bridges)]
+        wname = f"s{sid}@{slot_bridge.label}" if isinstance(slot_bridge, RemoteSubmitBridge) else f"s{sid}"
         while True:
             job = submit_q.get()
             if job is None:

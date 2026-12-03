@@ -1,0 +1,15 @@
+{
+  "name": "t2b",
+  "family": "t2b",
+  "description": "Table 2 monotone 6-input prove solver (gen_t2)",
+  "match_regex": "^Table \\d+: for the monotone six-input",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "build": [],
+  "priority": 55,
+  "timeout_s": 90
+}
