@@ -257,7 +257,11 @@ def run(cmd, to=240):
         return 124, '', f'timeout after {to}s: {" ".join(cmd[:3])}'
 
 def clean():
+    lockf = repo / '.git' / 'index.lock'
+    if lockf.is_file() and (time.time() - lockf.stat().st_mtime) > 120.0:
+        lockf.unlink(missing_ok=True)
     run(['git', 'checkout', '-f', 'main'], 20)
+    run(['git', 'reset', '--hard', 'HEAD'], 20)
     rc, st, _ = run(['git', 'status', '--porcelain'], 15)
     for line in st.splitlines():
         if line.startswith('?? '):

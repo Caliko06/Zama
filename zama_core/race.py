@@ -421,7 +421,7 @@ def run_race(
                 if "statement" not in row and "gaps" not in row and is_live_board:
                     hydrated = fetch_unit_detail(unit_id)
                     if hydrated:
-                        full_row = hydrated
+                        full_row = {**row, **hydrated}
 
                 stmt = row_statement_text(full_row)
                 stmt_hash = sha256_text(stmt)
@@ -742,6 +742,10 @@ def run_race(
                         if any(tok in low_err for tok in ("refused:", "waits for review", "already proved", "already exists", "was just proved")):
                             status = "pr_exists"
                             unit_state = "PR_EXISTS"
+                            next_retry = 0.0
+                        elif any(tok in low_err for tok in ("build failed", "type mismatch", "unknown identifier", "lean timeout", "declaration uses 'sorry'")):
+                            status = "lean_fail"
+                            unit_state = "FAILED_PERMANENT"
                             next_retry = 0.0
                         else:
                             status = "verified"
