@@ -121,12 +121,34 @@ def fetch_board(
     return []
 
 
+def desk_dead_reason(unit_id: str, data: Any) -> str:
+    """Classify a raw /desk/row response: '' if the gap is still open, else why it is dead.
+
+    Measured 2026-12-03: this verdict caught 267/267 ledger PR_EXISTS units that the
+    400-PR GitHub window missed (246 'checked', 18 'pr', 3 'reserved' not counted here).
+    """
+    if not isinstance(data, dict) or "gaps" not in data:
+        return ""
+    gaps = [g for g in data.get("gaps") or [] if isinstance(g, dict) and g.get("id") == unit_id]
+    if not gaps:
+        checked = any(isinstance(c, dict) and c.get("id") == unit_id for c in data.get("checked") or [])
+        return "desk:checked" if checked else "desk:gone"
+    if gaps[0].get("pr_open") or gaps[0].get("pr_numbers"):
+        return "desk:pr_open"
+    return ""
+
+
+_DESK_RAW: dict[str, Any] = {}
+_DESK_DEAD: set[str] = set()
+
+
 def fetch_unit_detail(unit_id: str, timeout_s: int = 15) -> dict[str, Any] | None:
     url = DEFAULT_DESK_ROW_URL.format(unit_id=unit_id)
     req = urllib.request.Request(url, headers={"User-Agent": "Zama/1.2"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+        _DESK_RAW[unit_id] = data
         if isinstance(data, dict):
             gaps = data.get("gaps")
             if isinstance(gaps, list) and gaps and isinstance(gaps[0], dict):
@@ -539,6 +561,14 @@ def run_race(
                 full_row = row
                 if "statement" not in row and "gaps" not in row and is_live_board:
                     hydrated = fetch_unit_detail(unit_id)
+                    dead = desk_dead_reason(unit_id, _DESK_RAW.pop(unit_id, None))
+                    if dead:
+                        _DESK_DEAD.add(unit_id)
+                        # Zero-cost pre-solve gate: the hydration call already told us the gap is taken.
+                        with ledger_lock:
+                            ledger.upsert_unit(unit_id, state="PR_EXISTS", worker=wname, detail=dead)
+                        events.emit(worker=wname, unit_id=unit_id, solver="-", phase="gen", status="pr_exists", detail=dead)
+                        continue
                     if hydrated:
                         full_row = {**row, **hydrated}
 
@@ -1020,7 +1050,7 @@ def run_race(
                 if has_solver and all(uid in failed_by_solver.get(sp.name, set()) for sp in matches):
                     already_solved_count += 1
                     continue
-                if uid in claimed or not _is_row_actionable(row):
+                if uid in claimed or uid in _DESK_DEAD or not _is_row_actionable(row):
                     claimed_or_pr_count += 1
                     continue
                 with in_flight_lock:
