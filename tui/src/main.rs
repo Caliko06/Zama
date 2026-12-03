@@ -658,6 +658,27 @@ fn main() {
         });
     }
 
+    // last ACCEPTED (merged) PR of ours, every 60 s: "number mergedAt_epoch title" (OWNER 2026-12-03: side badge in the header)
+    let mergedbox: Arc<Mutex<Option<(String, i64, String)>>> = Arc::new(Mutex::new(None));
+    {
+        let mb = mergedbox.clone();
+        let handle = cfg.handle.clone();
+        thread::spawn(move || loop {
+            let q = format!(r#"query={{ search(query:"repo:open-goat/pequalnp-proofs is:pr is:merged author:{handle} sort:updated-desc", type:ISSUE, first:20){{ nodes{{ ... on PullRequest {{ number mergedAt title }} }} }} }}"#);
+            let jq = r#".data.search.nodes[] | select(.mergedAt) | "\(.number) \(.mergedAt|fromdate) \(.title)""#;
+            if let Ok(o) = Command::new("/opt/homebrew/bin/gh").args(["api", "graphql", "-f", &q, "--jq", jq]).stderr(Stdio::null()).output() {
+                if o.status.success() {
+                    let best = String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| {
+                        let mut it = l.splitn(3, ' ');
+                        Some((format!("#{}", it.next()?), it.next()?.parse::<i64>().ok()?, it.next().unwrap_or("").to_string()))
+                    }).max_by_key(|p| p.1);
+                    if best.is_some() { *mb.lock().unwrap() = best; }
+                }
+            }
+            thread::sleep(Duration::from_secs(60));
+        });
+    }
+
     // our PRs straight from GitHub every 15s
     let ghbox: Arc<Mutex<(String, bool)>> = Arc::new(Mutex::new((String::new(), false)));
     {
@@ -905,7 +926,11 @@ fn main() {
             " {RB}▍{RST}{W}{BLD}zama{RST}  {G}pequalnp race{RST}   {state}  {desk_s}   {}{staged_s}",
             if watch_up { format!("{OK}●{RST} {G}watch{RST}") } else { format!("{RB}○ watch down{RST}") }
         );
-        let right = format!("{W}{BLD}{clock}{RST} ");
+        let merged_s = match mergedbox.lock().unwrap().clone() {
+            Some((n, at, t)) => format!("{OK}{BLD}✓{RST} {G}merged{RST} {OK}{n}{RST} {W}{}{RST} {G}{} ago{RST}  ", t.split_whitespace().next().unwrap_or(""), dur(age(at + tz))),
+            None => format!("{D}✓ merged: …{RST}  "),
+        };
+        let right = format!("{merged_s}{W}{BLD}{clock}{RST} ");
         o.push(format!("{}{right}", pad(&left, w.saturating_sub(vis(&right)))));
 
         let prs_in = |secs: i64, mach: &str| gh.iter().filter(|p| now_loc - p.1 <= secs && (mach.is_empty() || p.3 == mach)).count();
