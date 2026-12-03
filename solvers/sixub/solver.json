@@ -1,0 +1,14 @@
+{
+  "name": "sixub",
+  "family": "L-meta-sixub",
+  "description": "6-input AND/OR/NOT circuit upper bound (HasCircuitSize 6 f K) via cgp6_fast",
+  "match_regex": "Six-input truth table \\d+ has an AND/OR/NOT circuit with at most \\d+ gates",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30
+}

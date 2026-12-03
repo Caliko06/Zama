@@ -253,6 +253,7 @@ class Supervisor:
         self.managed: list[ManagedProc] = [ManagedProc("race", race_cmd)]
         if enable_autoprobe:
             self.managed.append(ManagedProc("autoprobe", [sys.executable, zama_cli, "autoprobe"]))
+        self.managed.append(ManagedProc("triage", [sys.executable, zama_cli, "triage"]))
         if enable_distill and cfg.ai_providers:
             self.managed.append(ManagedProc("distill", [sys.executable, zama_cli, "distill"]))
 

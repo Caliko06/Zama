@@ -84,9 +84,14 @@ def build(L):
     h=hashlib.sha1(src.encode()).hexdigest()[:12]; b=os.path.join(W7,"o_"+h)
     if not os.path.exists(b):
         open(b+".lean","w").write(src)
-        p=subprocess.run(["lean",b+".lean","-c",b+".c"],cwd=os.path.join(HERE,"orc"),capture_output=True,text=True)
+        env=os.environ.copy()
+        if "ELAN_TOOLCHAIN" not in env:
+            tc=os.path.expanduser(os.environ.get("PNP_REPO","~/pnp-work2"))+"/lean/lean-toolchain"
+            if os.path.isfile(tc):
+                env["ELAN_TOOLCHAIN"]=open(tc).read().strip()
+        p=subprocess.run(["lean",b+".lean","-c",b+".c"],cwd=os.path.join(HERE,"orc"),env=env,capture_output=True,text=True)
         if p.returncode: raise RuntimeError(p.stdout[-2000:]+p.stderr[-2000:])
-        p=subprocess.run([LEANC,b+".c","-O2","-o",b],capture_output=True,text=True)
+        p=subprocess.run([LEANC,b+".c","-O2","-o",b],env=env,capture_output=True,text=True)
         if p.returncode: raise RuntimeError(p.stderr[-2000:])
     return b
 class Oracle:

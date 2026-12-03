@@ -34,3 +34,23 @@ Every rule below was extracted from a real production failure, bottleneck, or wa
 ## 7. Template-First Solver Creation & Solver-Mtime Auto-Retry
 - **Failure observed**: Writing Lean boilerplate from scratch introduced subtle `set_option` / import-order / arity mismatches, and fixed solvers did not automatically re-attempt previously failed units.
 - **Rule**: Build every new solver from `templates/solver_skeleton/` + an existing verified Lean engine template, verify with `prelint_lean` + `check_statement_match` + `./zama verify --standalone`, and rely on solver-mtime tracking so updated solvers automatically retry prior failures.
+
+## 8. Exact `tools/pnp.sh` Submit Contract & Repo Guard
+- **Failure observed**: Passing `<lean_file>` to `pnp.sh submit` or putting `--unleased` before `<unit_id>` caused 100% `submit_fail`; running `git checkout -f main` without checking for `lean/PEqualNP` reverted uncommitted edits in `~/Zama` during unit tests.
+- **Rule**: Always stage into `gap.file` from `.pnp/<unit_id>.json`, run `tools/pnp.sh check <unit_id>`, then `tools/pnp.sh submit <unit_id> [--unleased]`, and reset to `main` ONLY inside a verified `pequalnp-proofs` checkout (`(pnp_repo / "lean" / "PEqualNP").is_dir()`).
+
+## 9. Single-Fetcher Board Cache (Zero HTTP 429)
+- **Failure observed**: Independent polling from `race`, `autoprobe`, and `burst_claim` burned `pequalnp.com`'s per-minute IP quota (`429 address_per_minute`), blocking `pnp.sh next` from leasing verified proofs.
+- **Rule**: Only `race.py` polls `/desk/board` (every 12 s) and atomically writes `runs/board_cache.json`. `autoprobe` and `triage` read `board_cache.json` (TTL 45–60 s) with zero extra desk HTTP calls, and `_run_desk` honors `retry_after_s` on 429.
+
+## 10. Backpressure & Fresh-First Queue Discipline
+- **Failure observed**: Dumping 733 backlog units into `solve_q` starved newly-dropped waves and stranded 59 solved proofs behind slow `foud6` retries.
+- **Rule**: Sort candidates `fresh -> offerable -> lowest value_max -> highest points`, cap backlog enqueues at `3 * workers` while taking all fresh units immediately, run `lean_slots=1` on 16 GB hosts, and stop retrying permanent rejections (`REFUSED`, `waits for review`, `already proved`).
+
+## 11. Strict Autoprobe Statement & Kind Gate
+- **Failure observed**: `check_statement_match` returned `True` when `statement` was missing, causing `autoprobe` to register `value6` (`V_*.lean`) on `prove` units (`L-meta-96905`, `L-meta-44834`) and creating an infinite `submit_fail` loop.
+- **Rule**: Reject empty statements and reject `V_*.lean` proofs on non-`value` units in `autoprobe.py`.
+
+## 12. Clean Shutdown & Explicit Lean Toolchain
+- **Failure observed**: `zama stop` left orphan `lean` processes burning CPU; `solvers/value7/w7.py` crashed in 0.1 s with `no default toolchain configured` when `elan` lacked `ELAN_TOOLCHAIN`.
+- **Rule**: `stop_supervisor` kills any `lean` process scoped strictly to `cfg.runs_dir`; native solvers invoking `lean` load `ELAN_TOOLCHAIN` from `$PNP_REPO/lean/lean-toolchain`.

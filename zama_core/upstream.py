@@ -239,7 +239,7 @@ class UpstreamBridge:
             return json.loads(rp.read_text(encoding="utf-8")), res
         return {"id": uid, "raw_output": res.stdout}, res
 
-    def check(self, unit_id: str, lean_file: Path, timeout_s: int = 180) -> CommandResult:
+    def check(self, unit_id: str, lean_file: Path, timeout_s: int = 240) -> CommandResult:
         gap_file = self._gap_file(unit_id)
         if gap_file and lean_file.is_file():
             dst = self.pnp_repo / gap_file
@@ -247,7 +247,7 @@ class UpstreamBridge:
             shutil.copy2(lean_file, dst)
         return self._run(["check", unit_id], timeout_s=timeout_s)
 
-    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 180) -> CommandResult:
+    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 240) -> CommandResult:
         """Verify a standalone .lean file directly using upstream Lean toolchain (no desk lease needed)."""
         t0 = time.monotonic()
         lean_dir = self.pnp_repo / "lean"

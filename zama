@@ -21,6 +21,7 @@ from zama_core.onboard import run_onboard
 from zama_core.race import run_race
 from zama_core.registry import SolverRegistry
 from zama_core.runner import process_row, run_loop
+from zama_core.triage import run_triage
 from zama_core.tui import render_snapshot_text, run_tui
 from zama_core.upstream import UpstreamBridge, prelint_lean
 from zama_core.vigia import is_stealth, run_vigia, set_stealth
@@ -225,6 +226,20 @@ def cmd_autoprobe(args: argparse.Namespace) -> int:
         once=args.once,
         poll_s=args.poll,
     )
+
+
+def cmd_triage(args: argparse.Namespace) -> int:
+    cfg = load_config(ROOT)
+    if args.waves:
+        wp = cfg.runs_dir / "waves.txt"
+        if wp.is_file():
+            print(wp.read_text(encoding="utf-8"), end="")
+            return 0
+        run_triage(cfg, board_source=args.board, once=True)
+        if wp.is_file():
+            print(wp.read_text(encoding="utf-8"), end="")
+        return 0
+    return run_triage(cfg, board_source=args.board, once=args.once, poll_s=args.poll)
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
@@ -452,12 +467,19 @@ def main() -> int:
     flp = sub.add_parser("fleet", help="Inspect configured multi-node SSH fleet health and weights")
     flp.set_defaults(func=cmd_fleet)
 
-    ap = sub.add_parser("autoprobe", help="Zero-day wave hunter: probe existing solvers on uncovered waves & hot-register")
+    ap = sub.add_parser("autoprobe", help="Uncovered wave hunter: probe existing solvers on uncovered waves & hot-register")
     ap.add_argument("--board", help="Local JSON board file or custom board URL")
     ap.add_argument("--min-open", type=int, default=2, help="Minimum open units to probe an uncovered wave")
     ap.add_argument("--once", action="store_true", help="Run one probe pass and exit")
     ap.add_argument("--poll", type=int, default=30, help="Board poll interval in seconds")
     ap.set_defaults(func=cmd_autoprobe)
+
+    tp = sub.add_parser("triage", help="Live wave radar & rival-PR template triage (reads shared board cache)")
+    tp.add_argument("--board", help="Local JSON board file or custom board URL")
+    tp.add_argument("--once", action="store_true", help="Run one triage scan and exit")
+    tp.add_argument("--waves", action="store_true", help="Print current runs/waves.txt radar table")
+    tp.add_argument("--poll", type=int, default=60, help="Triage scan interval in seconds")
+    tp.set_defaults(func=cmd_triage)
 
     uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")
