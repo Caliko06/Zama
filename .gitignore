@@ -9,6 +9,7 @@ ledger.sqlite-journal
 ledger.sqlite-wal
 ledger.sqlite-shm
 *.jsonl
+!ledger/*.jsonl
 solvers/foud6/foud6
 solvers/foud6/foud6nb
 solvers/foud6/foud6split

@@ -44,4 +44,4 @@ ship:
 
 clean:
 	rm -f solvers/foud6/foud6 solvers/foud6/foud6nb solvers/foud6/foud6split solvers/onerow/minc solvers/onerowl/one_livel solvers/sixl/six_livel solvers/value6/cgp6 solvers/value6/cgp6_fast solvers/value6/lowu_gen solvers/value6/v6front solvers/value7/ub7/cgp7
-	rm -rf work/ ledger/ .zama_run/
+	rm -rf work/ .zama_run/

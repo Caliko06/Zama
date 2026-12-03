@@ -1,0 +1,1994 @@
+{
+  "892bf296b5": {
+    "family": "",
+    "n": 1,
+    "first_pr": 123359,
+    "author": "BaoshiSun",
+    "unit": "L-gct-117",
+    "shape": "Finset Multiset Prime S ZMod",
+    "seen": "2026-11-30 14:40:35"
+  },
+  "51052aec0d": {
+    "family": "",
+    "n": 14,
+    "first_pr": 123242,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "Collect 59 side-five Lean proof candidates",
+    "shape": "NOT C Circuit Fin Monotone2 ReadsBack Represents",
+    "seen": "2026-11-30 14:40:36",
+    "last_seen": "2026-12-02 05:29:32"
+  },
+  "b8abb80382": {
+    "family": "inc7",
+    "n": 838,
+    "first_pr": 123223,
+    "author": "LieMac",
+    "unit": "L-meta-115163",
+    "shape": "Bool C Circuit Fin HasCircuitSize Monotone2",
+    "seen": "2026-11-30 14:40:37",
+    "last_seen": "2026-12-01 15:41:34"
+  },
+  "b839b517ad": {
+    "family": "value7",
+    "n": 631,
+    "first_pr": 123191,
+    "author": "artemkolmykov",
+    "unit": "L-meta-112060",
+    "shape": "Bool Fin HasCircuitSize",
+    "seen": "2026-11-30 14:40:40",
+    "last_seen": "2026-12-02 19:01:59"
+  },
+  "ef81a6fc90": {
+    "family": "",
+    "n": 144,
+    "first_pr": 123130,
+    "author": "willakone",
+    "unit": "L-meta-115504",
+    "shape": "NOT C Circuit FanInTwo Fin ReadsBack Represents",
+    "seen": "2026-11-30 14:40:51",
+    "last_seen": "2026-12-02 03:37:44"
+  },
+  "764700d091": {
+    "family": "",
+    "n": 43,
+    "first_pr": 122995,
+    "author": "jbainey12-gif",
+    "unit": "L-meta-115510",
+    "shape": "Bool C Circuit Fin Monotone2",
+    "seen": "2026-11-30 14:41:10",
+    "last_seen": "2026-12-02 18:43:41"
+  },
+  "b13c2de897": {
+    "family": "",
+    "n": 88,
+    "first_pr": 123473,
+    "author": "willakone",
+    "unit": "L-meta-115526",
+    "shape": "NOT C Circuit FanInTwo Fin",
+    "seen": "2026-11-30 15:55:27",
+    "last_seen": "2026-12-01 20:32:20"
+  },
+  "f05f37a005": {
+    "family": "",
+    "n": 965,
+    "first_pr": 123798,
+    "author": "s772Au",
+    "unit": "L-meta-73241",
+    "shape": "C Circuit FanInTwo Fin ReadsBack Represents",
+    "seen": "2026-12-01 02:35:19",
+    "last_seen": "2026-12-02 19:08:24"
+  },
+  "eb6ab8e4df": {
+    "family": "",
+    "n": 3,
+    "first_pr": 123777,
+    "author": "grayboywilliams",
+    "unit": "L-meta-115640",
+    "shape": "Adj Fin Finset T T'",
+    "seen": "2026-12-01 02:35:42"
+  },
+  "64b267e096": {
+    "family": "",
+    "n": 6,
+    "first_pr": 123776,
+    "author": "BeatWolf",
+    "unit": "L-meta-115629",
+    "shape": "NOT Bool Fin HasCircuitSize",
+    "seen": "2026-12-01 02:35:43",
+    "last_seen": "2026-12-02 15:37:45"
+  },
+  "a077d954da": {
+    "family": "",
+    "n": 4,
+    "first_pr": 123824,
+    "author": "aenkod",
+    "unit": "L-meta-115648",
+    "shape": "NOT List Rule WellFormed",
+    "seen": "2026-12-01 02:44:11"
+  },
+  "c5ad5796f0": {
+    "family": "",
+    "n": 9,
+    "first_pr": 123835,
+    "author": "aenkod",
+    "unit": "L-meta-115652",
+    "shape": "List Rule WellFormed",
+    "seen": "2026-12-01 02:45:27"
+  },
+  "8c62a2de13": {
+    "family": "",
+    "n": 4627,
+    "first_pr": 123832,
+    "author": "lacausecrypto",
+    "unit": "L-meta-79404",
+    "shape": "Bool Fin Gate List",
+    "seen": "2026-12-01 02:45:31",
+    "last_seen": "2026-12-02 18:07:43"
+  },
+  "87fc8b2ff2": {
+    "family": "",
+    "n": 3,
+    "first_pr": 123899,
+    "author": "danlehmann",
+    "unit": "L-meta-115586",
+    "shape": "Bool C Circuit FanInTwo Fin Gate",
+    "seen": "2026-12-01 02:56:46",
+    "last_seen": "2026-12-01 14:04:10"
+  },
+  "7d9610e1f8": {
+    "family": "",
+    "n": 88,
+    "first_pr": 124621,
+    "author": "nullptr0807",
+    "unit": "L-meta-53267",
+    "shape": "C Circuit FanInTwo Fin",
+    "seen": "2026-12-01 05:11:53"
+  },
+  "ca2e08a6b3": {
+    "family": "",
+    "n": 981,
+    "first_pr": 124620,
+    "author": "lacausecrypto",
+    "unit": "L-meta-115896",
+    "shape": "NOT Fin RepSizeAtMost",
+    "seen": "2026-12-01 05:11:54",
+    "last_seen": "2026-12-01 16:31:35"
+  },
+  "d3417bb977": {
+    "family": "",
+    "n": 9,
+    "first_pr": 124612,
+    "author": "S0urC10ud",
+    "unit": "L-meta-53790",
+    "shape": "C Circuit Fin Monotone2",
+    "seen": "2026-12-01 05:12:01"
+  },
+  "22f04d21ef": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124604,
+    "author": "Leg0shii",
+    "unit": "L-meta-115635",
+    "shape": "NOT Bool C Circuit Fin Monotone2",
+    "seen": "2026-12-01 05:12:12"
+  },
+  "786802c2cf": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124624,
+    "author": "s772Au",
+    "unit": "L-meta-64220",
+    "shape": "C Circuit Fin Monotone2 ReadsBack Represents",
+    "seen": "2026-12-01 05:13:59",
+    "last_seen": "2026-12-01 11:33:27"
+  },
+  "ba185b2819": {
+    "family": "",
+    "n": 3,
+    "first_pr": 124635,
+    "author": "odinfree",
+    "unit": "L-meta-98950",
+    "shape": "NOT Bool C Circuit FanInTwo Fin Gate",
+    "seen": "2026-12-01 05:15:08"
+  },
+  "f705baaea9": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124642,
+    "author": "nullptr0807",
+    "unit": "L-meta-115560",
+    "shape": "Adj BelowF Bool C Circuit DecidableRel Fin Finset G IsAO2 IsMinCover NoFourCycle SimpleGraph T",
+    "seen": "2026-12-01 05:16:17"
+  },
+  "7feb695334": {
+    "family": "",
+    "n": 10,
+    "first_pr": 124681,
+    "author": "S0urC10ud",
+    "unit": "L-meta-25020",
+    "shape": "NOT C Circuit FanInTwo Fin Represents",
+    "seen": "2026-12-01 05:21:47",
+    "last_seen": "2026-12-02 13:52:32"
+  },
+  "2757149411": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124678,
+    "author": "NlkIas9",
+    "unit": "L-pcx-712",
+    "shape": "NOT Fin IsLinRefutation LinClause List PHP",
+    "seen": "2026-12-01 05:21:50"
+  },
+  "1442fe1fb6": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124676,
+    "author": "S0urC10ud",
+    "unit": "L-meta-25002",
+    "shape": "NOT C Circuit FanInTwo Fin Finset Represents",
+    "seen": "2026-12-01 05:21:53"
+  },
+  "a0b0774ece": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124686,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "L-pcx-718",
+    "shape": "C Clause Fin Finset IsLinRefutation LinClause List Set",
+    "seen": "2026-12-01 05:22:55"
+  },
+  "0676e8d090": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124695,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "L-pcx-720",
+    "shape": "NOT C Clause Fin Finset IsLinRefutation LinClause List Set",
+    "seen": "2026-12-01 05:25:04"
+  },
+  "45fdaf7b41": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124813,
+    "author": "Tiany1Yu",
+    "unit": "L-meta-111822",
+    "shape": "HasCircuitSize Nat",
+    "seen": "2026-12-01 05:34:51"
+  },
+  "42ff75e496": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124812,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "L-meta-115551",
+    "shape": "NOT Bool C Circuit FanInTwo Fin",
+    "seen": "2026-12-01 05:34:52"
+  },
+  "7bb26d3737": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124804,
+    "author": "CipEna",
+    "unit": "L-meta-115688",
+    "shape": "Fin SimpleGraph",
+    "seen": "2026-12-01 05:35:00",
+    "last_seen": "2026-12-02 05:34:12"
+  },
+  "ee12c81044": {
+    "family": "",
+    "n": 3,
+    "first_pr": 124840,
+    "author": "NlkIas9",
+    "unit": "L-pcx-713",
+    "shape": "Fin IsResKRefutation KLine List PHP",
+    "seen": "2026-12-01 05:37:30",
+    "last_seen": "2026-12-02 00:28:23"
+  },
+  "af48a35bb9": {
+    "family": "",
+    "n": 3,
+    "first_pr": 124852,
+    "author": "NlkIas9",
+    "unit": "L-pcx-722",
+    "shape": "CPLine Fin IsCPRefutation List PHP",
+    "seen": "2026-12-01 05:38:46"
+  },
+  "f6a77d6afe": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124845,
+    "author": "NlkIas9",
+    "unit": "L-pcx-714",
+    "shape": "Fin IsLinRefutation LinClause List PHP",
+    "seen": "2026-12-01 05:38:54"
+  },
+  "f25eca8699": {
+    "family": "",
+    "n": 1,
+    "first_pr": 124857,
+    "author": "NlkIas9",
+    "unit": "L-pcx-724",
+    "shape": "Clause Fin IsRefutation List PHP",
+    "seen": "2026-12-01 05:40:00"
+  },
+  "8bbdc62af0": {
+    "family": "",
+    "n": 2,
+    "first_pr": 124859,
+    "author": "NlkIas9",
+    "unit": "L-pcx-725",
+    "shape": "BPHP Fin IsLinRefutation LinClause List",
+    "seen": "2026-12-01 05:41:09",
+    "last_seen": "2026-12-02 17:20:25"
+  },
+  "ea18f868d7": {
+    "family": "",
+    "n": 65,
+    "first_pr": 124883,
+    "author": "MedicV2",
+    "unit": "L-lib-3501",
+    "shape": "Bool Fin Nat",
+    "seen": "2026-12-01 05:44:34",
+    "last_seen": "2026-12-01 20:29:58"
+  },
+  "9b8781972c": {
+    "family": "",
+    "n": 6,
+    "first_pr": 125073,
+    "author": "MedicV2",
+    "unit": "L-lib-3500",
+    "shape": "Bool Fin Finset Nat",
+    "seen": "2026-12-01 05:50:43",
+    "last_seen": "2026-12-01 16:38:55"
+  },
+  "d785eea08d": {
+    "family": "",
+    "n": 3,
+    "first_pr": 125100,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "L-meta-115844",
+    "shape": "A Bool Fin Finset Nonempty S T",
+    "seen": "2026-12-01 05:53:08"
+  },
+  "4c565a7c9b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 125129,
+    "author": "nullptr0807",
+    "unit": "L-meta-115848",
+    "shape": "NOT A Bool Fin Finset G Nonempty S₁ S₂",
+    "seen": "2026-12-01 06:02:10"
+  },
+  "c8aa562d7b": {
+    "family": "",
+    "n": 8,
+    "first_pr": 125102,
+    "author": "danlehmann",
+    "unit": "L-meta-99198",
+    "shape": "Fin Prop",
+    "seen": "2026-12-01 06:02:41",
+    "last_seen": "2026-12-02 07:21:51"
+  },
+  "93f56d704a": {
+    "family": "",
+    "n": 1,
+    "first_pr": 125589,
+    "author": "rodoconnor",
+    "unit": "L-meta-116399",
+    "shape": "NOT Bool Fin Finset G H K",
+    "seen": "2026-12-01 06:15:48"
+  },
+  "154c969ed6": {
+    "family": "",
+    "n": 30,
+    "first_pr": 126572,
+    "author": "TheLarkInn",
+    "unit": "L-lib-3535",
+    "shape": "Bool Fin Finset",
+    "seen": "2026-12-01 06:36:26",
+    "last_seen": "2026-12-01 19:49:21"
+  },
+  "f0504bd571": {
+    "family": "",
+    "n": 364,
+    "first_pr": 126534,
+    "author": "TheLarkInn",
+    "unit": "L-lib-3676",
+    "shape": "NOT Bool Fin Finset",
+    "seen": "2026-12-01 06:37:25",
+    "last_seen": "2026-12-02 17:06:57"
+  },
+  "d00f284d72": {
+    "family": "",
+    "n": 1,
+    "first_pr": 127088,
+    "author": "rlanday",
+    "unit": "L-meta-115561",
+    "shape": "Adj BelowF Bool C Circuit DecidableRel Fin Finset G IsAO2 IsLiftFixedPoint IsMinCover NoFourCycle Set SimpleGraph Sym2 T T'",
+    "seen": "2026-12-01 06:58:50"
+  },
+  "c9ed6edc4a": {
+    "family": "",
+    "n": 708,
+    "first_pr": 127972,
+    "author": "Stolenfayth",
+    "unit": "L-lib-4572",
+    "shape": "NOT Bool Nat ZMod",
+    "seen": "2026-12-01 07:16:37",
+    "last_seen": "2026-12-02 04:10:38"
+  },
+  "b65d84aa22": {
+    "family": "",
+    "n": 68,
+    "first_pr": 127953,
+    "author": "devtrf",
+    "unit": "L-lib-4384",
+    "shape": "Bool Nat ZMod",
+    "seen": "2026-12-01 07:16:57",
+    "last_seen": "2026-12-02 04:13:54"
+  },
+  "108b466ee9": {
+    "family": "",
+    "n": 3,
+    "first_pr": 128556,
+    "author": "S0urC10ud",
+    "unit": "L-meta-119925",
+    "shape": "NOT C Circuit Fin Monotone2",
+    "seen": "2026-12-01 07:41:53"
+  },
+  "d9fa1b3681": {
+    "family": "",
+    "n": 2,
+    "first_pr": 128511,
+    "author": "SimonSaysGiveMeSmile",
+    "unit": "L-meta-119917",
+    "shape": "NOT List N Nat Rule WellFormed",
+    "seen": "2026-12-01 07:42:46"
+  },
+  "92774b8ffe": {
+    "family": "",
+    "n": 8,
+    "first_pr": 128504,
+    "author": "S0urC10ud",
+    "unit": "L-meta-25031",
+    "shape": "Fin RepSizeAtMost",
+    "seen": "2026-12-01 07:42:52"
+  },
+  "ca3e8a57e4": {
+    "family": "",
+    "n": 68,
+    "first_pr": 129883,
+    "author": "S0urC10ud",
+    "unit": "L-meta-837",
+    "shape": "NOT Adj AndCountCircuit C Fin Finset G I SimpleGraph WellFormed",
+    "seen": "2026-12-01 08:00:05"
+  },
+  "6cbf337aab": {
+    "family": "",
+    "n": 41,
+    "first_pr": 130225,
+    "author": "S0urC10ud",
+    "unit": "L-meta-1145",
+    "shape": "Bool Fin",
+    "seen": "2026-12-01 08:10:48",
+    "last_seen": "2026-12-02 18:10:04"
+  },
+  "f9066e4fe4": {
+    "family": "",
+    "n": 8,
+    "first_pr": 130522,
+    "author": "S0urC10ud",
+    "unit": "L-meta-1290",
+    "shape": "Bool C Circuit Fin List Monotone2",
+    "seen": "2026-12-01 08:18:07"
+  },
+  "8ef7c2e4f4": {
+    "family": "",
+    "n": 56,
+    "first_pr": 130822,
+    "author": "nicohabets",
+    "unit": "L-meta-2213",
+    "shape": "Bool C Circuit Fin Monotone2 ReadsBack",
+    "seen": "2026-12-01 08:21:45"
+  },
+  "5b49ce4dec": {
+    "family": "",
+    "n": 6,
+    "first_pr": 132019,
+    "author": "ACJF00",
+    "unit": "L-lib-5263",
+    "shape": "Bool Fin Finset R",
+    "seen": "2026-12-01 09:22:05",
+    "last_seen": "2026-12-01 14:51:55"
+  },
+  "6fdaecf743": {
+    "family": "",
+    "n": 1,
+    "first_pr": 132650,
+    "author": "aenkod",
+    "unit": "L-meta-119916",
+    "shape": "List N Nat Rule WellFormed",
+    "seen": "2026-12-01 10:42:18"
+  },
+  "5d3aeb9374": {
+    "family": "",
+    "n": 34,
+    "first_pr": 133581,
+    "author": "AdrianLuo-X",
+    "unit": "L-pcx-598",
+    "shape": "Decidable P Prop",
+    "seen": "2026-12-01 11:40:33",
+    "last_seen": "2026-12-02 05:24:02"
+  },
+  "0d4fdc8563": {
+    "family": "",
+    "n": 5,
+    "first_pr": 133974,
+    "author": "Frank-7L",
+    "unit": "L-pcx-517",
+    "shape": "Bool Fin Nat X",
+    "seen": "2026-12-01 12:15:08",
+    "last_seen": "2026-12-01 15:56:26"
+  },
+  "5bef35e04d": {
+    "family": "",
+    "n": 2,
+    "first_pr": 135062,
+    "author": "l-koehler",
+    "unit": "L-lib-5269",
+    "shape": "A Finite L Prop R Type X ZMod",
+    "seen": "2026-12-01 13:56:47",
+    "last_seen": "2026-12-01 14:22:07"
+  },
+  "a4b6286dfe": {
+    "family": "",
+    "n": 4,
+    "first_pr": 135759,
+    "author": "uwe-schwarz",
+    "unit": "L-meta-119410",
+    "shape": "Bool C Circuit Fin Finset Monotone2 S",
+    "seen": "2026-12-01 15:04:54",
+    "last_seen": "2026-12-02 15:25:13"
+  },
+  "71becb063c": {
+    "family": "",
+    "n": 1,
+    "first_pr": 135909,
+    "author": "artemkolmykov",
+    "unit": "L-lib-5270",
+    "shape": "A B Finite Prop R T Type X ZMod",
+    "seen": "2026-12-01 15:19:29"
+  },
+  "e1b8172f12": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136217,
+    "author": "sheganinans",
+    "unit": "L-pcx-092",
+    "shape": "B BilinForm Fin Nondegenerate Submodule U ZMod",
+    "seen": "2026-12-01 16:17:33"
+  },
+  "9b526c5314": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136224,
+    "author": "sheganinans",
+    "unit": "L-pcx-091",
+    "shape": "Fin Q QuadraticForm Submodule W ZMod",
+    "seen": "2026-12-01 16:18:21"
+  },
+  "236f1a22df": {
+    "family": "",
+    "n": 7,
+    "first_pr": 136221,
+    "author": "haneya7-creator",
+    "unit": "L-gct-126",
+    "shape": "CommRing R Type",
+    "seen": "2026-12-01 16:18:22",
+    "last_seen": "2026-12-02 15:14:16"
+  },
+  "e18934ca4c": {
+    "family": "",
+    "n": 6,
+    "first_pr": 136229,
+    "author": "brfid",
+    "unit": "L-lib-5262",
+    "shape": "NOT Bool Fin Finset R",
+    "seen": "2026-12-01 16:19:55",
+    "last_seen": "2026-12-02 04:07:26"
+  },
+  "f52c6ac193": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136226,
+    "author": "Quaditz",
+    "unit": "L-pcx-089",
+    "shape": "NOT Bool Even Fin Odd",
+    "seen": "2026-12-01 16:19:56"
+  },
+  "71ef8ed925": {
+    "family": "",
+    "n": 2,
+    "first_pr": 136259,
+    "author": "ebyrwa",
+    "unit": "L-pcx-090",
+    "shape": "A AffineSubspace Fin Set ZMod",
+    "seen": "2026-12-01 16:25:22",
+    "last_seen": "2026-12-01 17:18:34"
+  },
+  "49ed824fdd": {
+    "family": "",
+    "n": 3,
+    "first_pr": 136299,
+    "author": "ebyrwa",
+    "unit": "L-clb-033",
+    "shape": "F Polynomial",
+    "seen": "2026-12-01 16:31:37",
+    "last_seen": "2026-12-01 16:59:14"
+  },
+  "741d6330d0": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136390,
+    "author": "k-sandhu",
+    "unit": "L-pcx-080",
+    "shape": "NOT Fin Finset U",
+    "seen": "2026-12-01 16:40:45"
+  },
+  "86b84803d8": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136391,
+    "author": "k-sandhu",
+    "unit": "L-pcx-078",
+    "shape": "NOT Bool C Fin LinClause LinClauseSat",
+    "seen": "2026-12-01 16:40:45"
+  },
+  "97f0489d50": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136448,
+    "author": "k-sandhu",
+    "unit": "L-pcx-079",
+    "shape": "NOT Bool Fin Finset U",
+    "seen": "2026-12-01 16:42:23"
+  },
+  "daf760a167": {
+    "family": "",
+    "n": 4,
+    "first_pr": 136589,
+    "author": "uwe-schwarz",
+    "unit": "L-pcx-086",
+    "shape": "Bool",
+    "seen": "2026-12-01 16:44:48",
+    "last_seen": "2026-12-02 14:17:26"
+  },
+  "7bc9d0f693": {
+    "family": "",
+    "n": 3,
+    "first_pr": 136642,
+    "author": "RicoTilgner",
+    "unit": "L-pcx-081",
+    "shape": "Bool Fin Finset Nonempty Odd S",
+    "seen": "2026-12-01 16:45:37",
+    "last_seen": "2026-12-01 17:04:02"
+  },
+  "6a96727ea7": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136654,
+    "author": "uwe-schwarz",
+    "unit": "L-pcx-088",
+    "shape": "Bool Even Fin",
+    "seen": "2026-12-01 16:46:28"
+  },
+  "a2b0bc4562": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136780,
+    "author": "ebyrwa",
+    "unit": "L-gct-122",
+    "shape": "Fin Submodule X",
+    "seen": "2026-12-01 16:49:52"
+  },
+  "de5c655a9d": {
+    "family": "",
+    "n": 2,
+    "first_pr": 136785,
+    "author": "ebyrwa",
+    "unit": "L-pcx-084",
+    "shape": "Bool Finset",
+    "seen": "2026-12-01 16:52:13",
+    "last_seen": "2026-12-01 17:16:00"
+  },
+  "ca0f98a7a0": {
+    "family": "",
+    "n": 1,
+    "first_pr": 136990,
+    "author": "Grammercy",
+    "unit": "L-gct-211",
+    "shape": "C Fin Finset L Prime R Submodule",
+    "seen": "2026-12-01 17:58:25"
+  },
+  "d5b0aac343": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137021,
+    "author": "koolkao",
+    "unit": "L-meta-60929",
+    "shape": "Fin Finset L Nonempty R S T",
+    "seen": "2026-12-01 18:18:37"
+  },
+  "69ed856c07": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137020,
+    "author": "koolkao",
+    "unit": "L-meta-60928",
+    "shape": "Bool Fin Finset Nonempty R S T W",
+    "seen": "2026-12-01 18:18:38"
+  },
+  "6a3f276d79": {
+    "family": "",
+    "n": 2,
+    "first_pr": 137023,
+    "author": "dennisjtaylor",
+    "unit": "L-clb-118",
+    "shape": "Nat P",
+    "seen": "2026-12-01 18:20:16",
+    "last_seen": "2026-12-01 19:52:28"
+  },
+  "6bec2355c2": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137043,
+    "author": "ebyrwa",
+    "unit": "L-pcx-608",
+    "shape": "Fin Finset T",
+    "seen": "2026-12-01 18:28:48"
+  },
+  "201ee482e6": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137069,
+    "author": "JoshuaStorm",
+    "unit": "L-gct-233",
+    "shape": "NOT A B C D Fin Finset G I N S X Y",
+    "seen": "2026-12-01 18:52:02"
+  },
+  "d6c220dac1": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137082,
+    "author": "koolkao",
+    "unit": "L-meta-60931",
+    "shape": "Fin Injective P",
+    "seen": "2026-12-01 19:02:09"
+  },
+  "60c2c2b266": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137093,
+    "author": "JinShil",
+    "unit": "L-lib-3412",
+    "shape": "NOT Bool Fin Finset S Satisfiable",
+    "seen": "2026-12-01 19:14:33"
+  },
+  "00c0fc49c6": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137113,
+    "author": "sheganinans",
+    "unit": "L-lib-7326",
+    "shape": "B Bool D Fin Finset N",
+    "seen": "2026-12-01 19:30:47"
+  },
+  "75166b7f69": {
+    "family": "",
+    "n": 5,
+    "first_pr": 137116,
+    "author": "petejkim",
+    "unit": "L-lib-7323",
+    "shape": "Fin P5 ZMod",
+    "seen": "2026-12-01 19:31:34",
+    "last_seen": "2026-12-01 23:50:19"
+  },
+  "39fae00c9b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137129,
+    "author": "koolkao",
+    "unit": "L-lib-7320",
+    "shape": "A Fin Perm",
+    "seen": "2026-12-01 19:36:12"
+  },
+  "87a8636ade": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137182,
+    "author": "rodoconnor",
+    "unit": "L-lib-7324",
+    "shape": "Bool Fin S",
+    "seen": "2026-12-01 19:42:23"
+  },
+  "68567899e0": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137303,
+    "author": "ACJF00",
+    "unit": "L-lib-7325",
+    "shape": "A Fin Finset Submodule ZMod",
+    "seen": "2026-12-01 19:52:27"
+  },
+  "cf1fdc0cd4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137354,
+    "author": "ACJF00",
+    "unit": "L-lib-7327",
+    "shape": "A B Fin",
+    "seen": "2026-12-01 19:54:48"
+  },
+  "30186c0be3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137388,
+    "author": "0xshuzo",
+    "unit": "L-pcx-620",
+    "shape": "B Fin StrictMono V W",
+    "seen": "2026-12-01 19:59:29"
+  },
+  "b16b1cfd1a": {
+    "family": "",
+    "n": 5,
+    "first_pr": 137587,
+    "author": "Rongjun-ANU",
+    "unit": "L-pcx-610",
+    "shape": "Decidable Prop Q",
+    "seen": "2026-12-01 20:13:25",
+    "last_seen": "2026-12-01 23:09:02"
+  },
+  "adec159491": {
+    "family": "",
+    "n": 5,
+    "first_pr": 137569,
+    "author": "foudress",
+    "unit": "L-lib-6538",
+    "shape": "NOT Bool Fin Nat",
+    "seen": "2026-12-01 20:13:26",
+    "last_seen": "2026-12-01 21:53:30"
+  },
+  "7c9c662a45": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137597,
+    "author": "k-sandhu",
+    "unit": "L-pcx-067",
+    "shape": "Clause Fin IsLinKRefutation IsLinRefutation LinClause LinKLine List Set",
+    "seen": "2026-12-01 20:14:13"
+  },
+  "4251065f15": {
+    "family": "",
+    "n": 19,
+    "first_pr": 137595,
+    "author": "koolkao",
+    "unit": "L-gct-149",
+    "shape": "Fin",
+    "seen": "2026-12-01 20:14:14",
+    "last_seen": "2026-12-02 07:28:53"
+  },
+  "e2415cb7f6": {
+    "family": "",
+    "n": 3,
+    "first_pr": 137594,
+    "author": "Grammercy",
+    "unit": "L-pcx-630",
+    "shape": "W",
+    "seen": "2026-12-01 20:14:15",
+    "last_seen": "2026-12-02 04:27:07"
+  },
+  "0e0a52bcc9": {
+    "family": "",
+    "n": 7,
+    "first_pr": 137593,
+    "author": "koolkao",
+    "unit": "L-gct-147",
+    "shape": "NOT C Polynomial X",
+    "seen": "2026-12-01 20:14:16",
+    "last_seen": "2026-12-02 06:31:51"
+  },
+  "ea1981b3de": {
+    "family": "",
+    "n": 7,
+    "first_pr": 137606,
+    "author": "koolkao",
+    "unit": "L-gct-194",
+    "shape": "Fin I",
+    "seen": "2026-12-01 20:15:03",
+    "last_seen": "2026-12-02 06:35:56"
+  },
+  "e87a66698e": {
+    "family": "",
+    "n": 12,
+    "first_pr": 137601,
+    "author": "koolkao",
+    "unit": "L-gct-165",
+    "shape": "Algebra CommRing Fin S Type",
+    "seen": "2026-12-01 20:15:04",
+    "last_seen": "2026-12-02 06:42:25"
+  },
+  "a5e565eb29": {
+    "family": "",
+    "n": 11,
+    "first_pr": 137634,
+    "author": "MbarekFiras",
+    "unit": "L-gct-140",
+    "shape": "F Field Fin RiffleRankLe Type",
+    "seen": "2026-12-01 20:18:56",
+    "last_seen": "2026-12-02 06:58:15"
+  },
+  "fc802a29ff": {
+    "family": "",
+    "n": 24,
+    "first_pr": 137633,
+    "author": "sheganinans",
+    "unit": "L-gct-137",
+    "shape": "Finset S",
+    "seen": "2026-12-01 20:18:57",
+    "last_seen": "2026-12-02 06:57:27"
+  },
+  "28ff472903": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137642,
+    "author": "JoshuaStorm",
+    "unit": "L-pcx-621",
+    "shape": "Adj Connected Fin G H SimpleGraph",
+    "seen": "2026-12-01 20:21:18"
+  },
+  "9f0ca2e25d": {
+    "family": "",
+    "n": 9,
+    "first_pr": 137650,
+    "author": "rodoconnor",
+    "unit": "L-gct-168",
+    "shape": "Field K O Type ValuationSubring",
+    "seen": "2026-12-01 20:23:39",
+    "last_seen": "2026-12-02 05:50:37"
+  },
+  "af3df4a336": {
+    "family": "",
+    "n": 15,
+    "first_pr": 137648,
+    "author": "sheganinans",
+    "unit": "L-pcx-653",
+    "shape": "Decidable Prop",
+    "seen": "2026-12-01 20:23:40",
+    "last_seen": "2026-12-02 18:27:35"
+  },
+  "69700bf4cc": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137658,
+    "author": "nicohabets",
+    "unit": "L-lib-7329",
+    "shape": "CommRing Fin Lab Lbc Matrix R Type",
+    "seen": "2026-12-01 20:25:14"
+  },
+  "9cabe6916b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137656,
+    "author": "petejkim",
+    "unit": "L-lib-7328",
+    "shape": "Fin List M Matrix MvPolynomial P ZMod",
+    "seen": "2026-12-01 20:25:16"
+  },
+  "df5a8bb201": {
+    "family": "",
+    "n": 12,
+    "first_pr": 137661,
+    "author": "Grammercy",
+    "unit": "L-gct-132",
+    "shape": "C Polynomial X",
+    "seen": "2026-12-01 20:28:22",
+    "last_seen": "2026-12-02 06:36:44"
+  },
+  "6dfcbe8978": {
+    "family": "",
+    "n": 13,
+    "first_pr": 137674,
+    "author": "Grammercy",
+    "unit": "L-gct-166",
+    "shape": "C Fin Finset MvPolynomial Set",
+    "seen": "2026-12-01 20:32:19",
+    "last_seen": "2026-12-02 07:02:56"
+  },
+  "2ffebe8022": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137709,
+    "author": "lizthegrey",
+    "unit": "L-gct-143",
+    "shape": "Fin L Submodule X Y",
+    "seen": "2026-12-01 20:34:42"
+  },
+  "4420b68cdd": {
+    "family": "",
+    "n": 1,
+    "first_pr": 137902,
+    "author": "sheganinans",
+    "unit": "L-pcx-623",
+    "shape": "Adj Connected Fin G₁ G₂ H₁ H₂ SimpleGraph",
+    "seen": "2026-12-01 20:45:34"
+  },
+  "7b8b4daeda": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138013,
+    "author": "sunrulin123",
+    "unit": "L-clb-129",
+    "shape": "NOT Fin I",
+    "seen": "2026-12-01 20:53:23"
+  },
+  "7a3936bc79": {
+    "family": "",
+    "n": 2,
+    "first_pr": 138245,
+    "author": "wheathins",
+    "unit": "L-pcx-613",
+    "shape": "NOT Bool E Fin Prop",
+    "seen": "2026-12-01 21:12:51",
+    "last_seen": "2026-12-01 21:55:53"
+  },
+  "9f44afd820": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138252,
+    "author": "DavetheSlayer",
+    "unit": "L-lib-7330",
+    "shape": "DecidableEq F Field Fin Fintype Injective Type",
+    "seen": "2026-12-01 21:14:25"
+  },
+  "b0a3ec884b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138319,
+    "author": "koolkao",
+    "unit": "L-meta-60937",
+    "shape": "E F Fin Finset G Nonempty",
+    "seen": "2026-12-01 21:23:02"
+  },
+  "aafb260646": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138315,
+    "author": "koolkao",
+    "unit": "L-meta-60936",
+    "shape": "Bool Fin Finset Injective Nonempty S T W",
+    "seen": "2026-12-01 21:23:03"
+  },
+  "2fc50513ec": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138312,
+    "author": "koolkao",
+    "unit": "L-meta-60935",
+    "shape": "Bool Fin Finset Nonempty S T W",
+    "seen": "2026-12-01 21:23:04"
+  },
+  "5b3c3c5e4a": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138328,
+    "author": "koolkao",
+    "unit": "L-meta-60942",
+    "shape": "Fin Finset Nonempty S T",
+    "seen": "2026-12-01 21:23:51"
+  },
+  "5c2eb306b4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138325,
+    "author": "koolkao",
+    "unit": "L-meta-60941",
+    "shape": "Fin Finset G Nonempty",
+    "seen": "2026-12-01 21:23:52"
+  },
+  "5787085b91": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138320,
+    "author": "koolkao",
+    "unit": "L-meta-60938",
+    "shape": "C Circuit E Fin Finset Monotone2",
+    "seen": "2026-12-01 21:23:53"
+  },
+  "6c9a47ffae": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138372,
+    "author": "jfisbein",
+    "unit": "L-lib-7331",
+    "shape": "A CommRing Fin Q R Type",
+    "seen": "2026-12-01 21:27:00"
+  },
+  "1e7126e1c3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138387,
+    "author": "k-sandhu",
+    "unit": "L-lib-7333",
+    "shape": "A B CommRing Fin MA Matrix R Type",
+    "seen": "2026-12-01 21:27:47"
+  },
+  "bb227164fc": {
+    "family": "",
+    "n": 4,
+    "first_pr": 138444,
+    "author": "ACJF00",
+    "unit": "L-lib-7332",
+    "shape": "CommRing Fin R Type",
+    "seen": "2026-12-01 21:32:26",
+    "last_seen": "2026-12-02 15:33:48"
+  },
+  "72ac18ddbc": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138450,
+    "author": "wheathins",
+    "unit": "L-pcx-625",
+    "shape": "Adj Connected Fin G₁ G₂ H₁ H₂ N SimpleGraph",
+    "seen": "2026-12-01 21:33:14"
+  },
+  "609a051d80": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138478,
+    "author": "k-sandhu",
+    "unit": "L-pcx-518",
+    "shape": "D E N Nat",
+    "seen": "2026-12-01 21:36:22"
+  },
+  "110f3cd7d5": {
+    "family": "",
+    "n": 14,
+    "first_pr": 138679,
+    "author": "bybunni",
+    "unit": "Prove L-pcx-587: exact sign-correction count",
+    "shape": "Decidable Prop Z",
+    "seen": "2026-12-01 21:54:18",
+    "last_seen": "2026-12-02 08:19:28"
+  },
+  "c11a33e6da": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138722,
+    "author": "grayboywilliams",
+    "unit": "L-meta-690",
+    "shape": "C Circuit Fin Finset S",
+    "seen": "2026-12-01 22:04:29"
+  },
+  "6072d51254": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138721,
+    "author": "grayboywilliams",
+    "unit": "L-meta-689",
+    "shape": "Bool C Circuit Fin",
+    "seen": "2026-12-01 22:04:30"
+  },
+  "b4c326c2ae": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138723,
+    "author": "petejkim",
+    "unit": "L-lib-7336",
+    "shape": "Bool C F Fext Fin Prop",
+    "seen": "2026-12-01 22:06:49"
+  },
+  "1bf0db302d": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138727,
+    "author": "k-sandhu",
+    "unit": "L-lib-7335",
+    "shape": "NOT Bool E Fin",
+    "seen": "2026-12-01 22:07:37"
+  },
+  "1463071a2e": {
+    "family": "",
+    "n": 2,
+    "first_pr": 138738,
+    "author": "Lapulatos",
+    "unit": "L-pcx-522",
+    "shape": "E Nat",
+    "seen": "2026-12-01 22:13:02",
+    "last_seen": "2026-12-02 14:28:50"
+  },
+  "523fe34c35": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138766,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1312",
+    "shape": "C Circuit Finset HasLineDegree",
+    "seen": "2026-12-01 22:23:09"
+  },
+  "dbc4e14bf5": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138765,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1310",
+    "shape": "Finset Gate List",
+    "seen": "2026-12-01 22:23:10"
+  },
+  "42817be204": {
+    "family": "",
+    "n": 2,
+    "first_pr": 138764,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1303",
+    "shape": "NOT Fin",
+    "seen": "2026-12-01 22:23:11",
+    "last_seen": "2026-12-01 22:23:11"
+  },
+  "b5b899a554": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138762,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1196",
+    "shape": "Bool C Circuit List",
+    "seen": "2026-12-01 22:23:12"
+  },
+  "687842e799": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138775,
+    "author": "grayboywilliams",
+    "unit": "L-meta-699",
+    "shape": "C Circuit Fin Gate",
+    "seen": "2026-12-01 22:24:00"
+  },
+  "5d88f295f5": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138774,
+    "author": "grayboywilliams",
+    "unit": "L-meta-692",
+    "shape": "C Circuit Finset Gate Q",
+    "seen": "2026-12-01 22:24:00"
+  },
+  "b75e68b437": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138773,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1473",
+    "shape": "NOT D Fin Finset",
+    "seen": "2026-12-01 22:24:01"
+  },
+  "33cea93064": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138772,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1335",
+    "shape": "Fin Finset L",
+    "seen": "2026-12-01 22:24:02"
+  },
+  "bbb06607c5": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138771,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1318",
+    "shape": "NOT Bool C Circuit Fin HasLineDegree Ico Monotone2",
+    "seen": "2026-12-01 22:24:02"
+  },
+  "7bd614655f": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138770,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1316",
+    "shape": "C Circuit Finset Monotone2",
+    "seen": "2026-12-01 22:24:03"
+  },
+  "c94efb7e1b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138768,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1315",
+    "shape": "C Circuit D Finset HasLineDegree Monotone2",
+    "seen": "2026-12-01 22:24:05"
+  },
+  "bf9fb836e3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138767,
+    "author": "grayboywilliams",
+    "unit": "L-meta-1313",
+    "shape": "Bool C Circuit Fin Finset HasLineDegree Monotone2",
+    "seen": "2026-12-01 22:24:05"
+  },
+  "e444c45225": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138778,
+    "author": "grayboywilliams",
+    "unit": "L-meta-901",
+    "shape": "NOT Adj AndCountCircuit C Fin Finset G I SimpleGraph WellFormed X Y",
+    "seen": "2026-12-01 22:24:52"
+  },
+  "800a1e6a71": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138776,
+    "author": "grayboywilliams",
+    "unit": "L-meta-780",
+    "shape": "A B Bool Fin H T",
+    "seen": "2026-12-01 22:24:53"
+  },
+  "d8764a0e10": {
+    "family": "",
+    "n": 1,
+    "first_pr": 138782,
+    "author": "pvarasa",
+    "unit": "L-lib-7340",
+    "shape": "F Field Fin Matrix Npad Type",
+    "seen": "2026-12-01 22:28:45"
+  },
+  "617e58223d": {
+    "family": "",
+    "n": 10,
+    "first_pr": 138783,
+    "author": "k-sandhu",
+    "unit": "L-lib-7339",
+    "shape": "Fin Finset ZMod",
+    "seen": "2026-12-01 22:29:32",
+    "last_seen": "2026-12-02 06:40:46"
+  },
+  "75d22aaeb2": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139112,
+    "author": "k-sandhu",
+    "unit": "L-lib-7342",
+    "shape": "CommRing Fin Q R Type",
+    "seen": "2026-12-01 22:52:34"
+  },
+  "3ef4ab4a71": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139466,
+    "author": "koolkao",
+    "unit": "L-meta-60944",
+    "shape": "D Nat",
+    "seen": "2026-12-01 23:17:37"
+  },
+  "0b0bf691e2": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139472,
+    "author": "koolkao",
+    "unit": "L-meta-60946",
+    "shape": "A B D Disjoint Fin Finset Nat Nonempty",
+    "seen": "2026-12-01 23:18:25"
+  },
+  "962c0cee65": {
+    "family": "",
+    "n": 3,
+    "first_pr": 139471,
+    "author": "koolkao",
+    "unit": "L-meta-60945",
+    "shape": "D F Fin Finset Nat",
+    "seen": "2026-12-01 23:18:25",
+    "last_seen": "2026-12-01 23:18:27"
+  },
+  "b9560f5262": {
+    "family": "",
+    "n": 8,
+    "first_pr": 139753,
+    "author": "sheganinans",
+    "unit": "L-lib-7343",
+    "shape": "Fin ZMod",
+    "seen": "2026-12-01 23:34:00",
+    "last_seen": "2026-12-02 04:35:42"
+  },
+  "298ba90f7f": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139780,
+    "author": "sheganinans",
+    "unit": "L-lib-7346",
+    "shape": "F Field Fin J Q Type",
+    "seen": "2026-12-01 23:40:13"
+  },
+  "5ef9647f40": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139798,
+    "author": "wheathins",
+    "unit": "L-lib-7344",
+    "shape": "Fin Mobs ZMod",
+    "seen": "2026-12-01 23:42:34"
+  },
+  "0de45e82a3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139822,
+    "author": "0xshuzo",
+    "unit": "L-meta-115692",
+    "shape": "Clause Fin IsRUPRun List PHP",
+    "seen": "2026-12-01 23:51:52"
+  },
+  "933358e40b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139824,
+    "author": "0xshuzo",
+    "unit": "L-pcx-726",
+    "shape": "NOT Clause Fin IsRUPRun List PHP",
+    "seen": "2026-12-01 23:53:28"
+  },
+  "668a30695b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 139834,
+    "author": "CrysisDeu",
+    "unit": "L-lib-7341",
+    "shape": "A B F Field Fin Finset Q R S Type",
+    "seen": "2026-12-01 23:58:54"
+  },
+  "2e3e963e97": {
+    "family": "",
+    "n": 1,
+    "first_pr": 140474,
+    "author": "0xshuzo",
+    "unit": "L-lib-2549",
+    "shape": "Nat",
+    "seen": "2026-12-02 01:25:20"
+  },
+  "67cacde800": {
+    "family": "",
+    "n": 1,
+    "first_pr": 140800,
+    "author": "k-sandhu",
+    "unit": "L-pcx-223",
+    "shape": "Clause Fin",
+    "seen": "2026-12-02 02:13:38"
+  },
+  "0350d67c6c": {
+    "family": "",
+    "n": 1,
+    "first_pr": 140802,
+    "author": "cciel1",
+    "unit": "L-meta-6500: an independent set in a cubic graph of girth at least seven",
+    "shape": "NOT Adj Fin Finset IsCycle SimpleGraph Walk",
+    "seen": "2026-12-02 02:15:58"
+  },
+  "08d90d5bf7": {
+    "family": "",
+    "n": 3,
+    "first_pr": 141320,
+    "author": "derroeder",
+    "unit": "L-lib-7363",
+    "shape": "Field Fin K Type",
+    "seen": "2026-12-02 02:50:13",
+    "last_seen": "2026-12-02 15:29:08"
+  },
+  "0926d9c133": {
+    "family": "",
+    "n": 1,
+    "first_pr": 141598,
+    "author": "ebyrwa",
+    "unit": "L-lib-7364",
+    "shape": "A Bool CommRing Fin Matrix R Type",
+    "seen": "2026-12-02 03:52:38"
+  },
+  "1713a62485": {
+    "family": "",
+    "n": 2,
+    "first_pr": 141940,
+    "author": "Erolaz",
+    "unit": "L-lib-7368",
+    "shape": "CommRing Fin Matrix P R Type",
+    "seen": "2026-12-02 04:27:06",
+    "last_seen": "2026-12-02 04:31:49"
+  },
+  "49260fc3ac": {
+    "family": "",
+    "n": 1,
+    "first_pr": 141954,
+    "author": "Erolaz",
+    "unit": "L-lib-7370",
+    "shape": "NeZero S ZMod",
+    "seen": "2026-12-02 04:31:48"
+  },
+  "991ec0b5ef": {
+    "family": "",
+    "n": 1,
+    "first_pr": 141984,
+    "author": "sheganinans",
+    "unit": "L-clb-234",
+    "shape": "B False Fin Finset L M Prime S",
+    "seen": "2026-12-02 04:42:42"
+  },
+  "e2f9825968": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142073,
+    "author": "k-sandhu",
+    "unit": "L-lib-7376",
+    "shape": "Fin L3 Prop",
+    "seen": "2026-12-02 05:23:14"
+  },
+  "c6da061eba": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142074,
+    "author": "k-sandhu",
+    "unit": "L-lib-7377",
+    "shape": "NOT Fin Finset Nonempty S",
+    "seen": "2026-12-02 05:24:03"
+  },
+  "a7a6789a21": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142126,
+    "author": "sheganinans",
+    "unit": "L-lib-7372",
+    "shape": "A Af CommRing Fin Matrix R RingHom S Type",
+    "seen": "2026-12-02 05:45:55"
+  },
+  "74cffe5bf7": {
+    "family": "",
+    "n": 4,
+    "first_pr": 142136,
+    "author": "josephabickel",
+    "unit": "L-lib-7383",
+    "shape": "NOT Fin Finset",
+    "seen": "2026-12-02 05:49:49",
+    "last_seen": "2026-12-02 06:45:39"
+  },
+  "c0e6cc2119": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142176,
+    "author": "S0urC10ud",
+    "unit": "L-clb-243",
+    "shape": "A Bool F Field Fin Finset Matrix N Type X",
+    "seen": "2026-12-02 06:24:45"
+  },
+  "e909455b6d": {
+    "family": "",
+    "n": 8,
+    "first_pr": 142187,
+    "author": "k-sandhu",
+    "unit": "L-lib-7382",
+    "shape": "Bool CommRing Fin MvPolynomial R Type X",
+    "seen": "2026-12-02 06:25:32",
+    "last_seen": "2026-12-02 06:59:49"
+  },
+  "99bf502f6c": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142201,
+    "author": "LocalSymmetry",
+    "unit": "L-clb-239",
+    "shape": "NOT B Bool False Fin Finset K L S",
+    "seen": "2026-12-02 06:27:05",
+    "last_seen": "2026-12-02 06:29:27"
+  },
+  "3b3ac5eed6": {
+    "family": "",
+    "n": 3,
+    "first_pr": 142371,
+    "author": "nicohabets",
+    "unit": "L-clb-245",
+    "shape": "A Bool F Field Fin Finset Matrix N S Type X",
+    "seen": "2026-12-02 06:34:20",
+    "last_seen": "2026-12-02 06:54:17"
+  },
+  "060247ce6f": {
+    "family": "",
+    "n": 7,
+    "first_pr": 142449,
+    "author": "lizthegrey",
+    "unit": "L-lib-7390",
+    "shape": "NOT Fin Finset ZMod",
+    "seen": "2026-12-02 06:36:45",
+    "last_seen": "2026-12-02 06:42:30"
+  },
+  "0beb65222e": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142507,
+    "author": "ChristianZ97",
+    "unit": "L-lib-7385",
+    "shape": "NOT Fin Prop",
+    "seen": "2026-12-02 06:39:09"
+  },
+  "a50659faf5": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142571,
+    "author": "Yang-Yifan-Stellaris",
+    "unit": "L-lib-7402",
+    "shape": "F Fin Finset Perm S T",
+    "seen": "2026-12-02 06:42:29",
+    "last_seen": "2026-12-02 06:48:02"
+  },
+  "ebb9de56c3": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142640,
+    "author": "Erolaz",
+    "unit": "L-lib-7401",
+    "shape": "Fin Perm",
+    "seen": "2026-12-02 06:47:14",
+    "last_seen": "2026-12-02 07:06:50"
+  },
+  "72f0a89bcf": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142689,
+    "author": "nicohabets",
+    "unit": "L-lib-7405",
+    "shape": "Fin Finset Z",
+    "seen": "2026-12-02 06:56:38",
+    "last_seen": "2026-12-02 07:06:49"
+  },
+  "6779b5c459": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142732,
+    "author": "rodoconnor",
+    "unit": "L-lib-7384",
+    "shape": "Fin Finset N Nonempty S ZMod",
+    "seen": "2026-12-02 07:02:09"
+  },
+  "60cc29948a": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142768,
+    "author": "k-sandhu",
+    "unit": "L-lib-7410",
+    "shape": "Fin K M",
+    "seen": "2026-12-02 07:08:25"
+  },
+  "ae33768666": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142775,
+    "author": "Erolaz",
+    "unit": "L-lib-7408",
+    "shape": "Icc",
+    "seen": "2026-12-02 07:10:00"
+  },
+  "a6c0650b4f": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142779,
+    "author": "Erolaz",
+    "unit": "L-lib-7416",
+    "shape": "Fin K Matrix ZMod",
+    "seen": "2026-12-02 07:11:33"
+  },
+  "a19e8a7705": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142783,
+    "author": "Erolaz",
+    "unit": "L-lib-7414",
+    "shape": "Bool Fin M M1 Matrix ZMod",
+    "seen": "2026-12-02 07:12:24"
+  },
+  "03c42319a4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142784,
+    "author": "Erolaz",
+    "unit": "L-lib-7415",
+    "shape": "Fin Finset M Matrix Perm U ZMod",
+    "seen": "2026-12-02 07:13:12"
+  },
+  "5f62b7f74c": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142789,
+    "author": "Emenowicz",
+    "unit": "L-meta-99197",
+    "shape": "Bool Circuit Fin Gate InCone",
+    "seen": "2026-12-02 07:14:00"
+  },
+  "ca73ab6556": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142794,
+    "author": "rsilvestre",
+    "unit": "L-lib-7418",
+    "shape": "I",
+    "seen": "2026-12-02 07:16:21",
+    "last_seen": "2026-12-02 07:19:28"
+  },
+  "b109bacf9c": {
+    "family": "",
+    "n": 3,
+    "first_pr": 142806,
+    "author": "k-sandhu",
+    "unit": "L-lib-7422",
+    "shape": "A B Bool Fin Prop",
+    "seen": "2026-12-02 07:21:02",
+    "last_seen": "2026-12-02 07:21:52"
+  },
+  "ec3b402c5c": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142805,
+    "author": "k-sandhu",
+    "unit": "L-lib-7420",
+    "shape": "Prop ZMod",
+    "seen": "2026-12-02 07:21:03",
+    "last_seen": "2026-12-02 07:26:33"
+  },
+  "2ff452f21b": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142815,
+    "author": "drone9392",
+    "unit": "L-clb-244",
+    "shape": "B D False Fin L T",
+    "seen": "2026-12-02 07:25:45"
+  },
+  "152c4b83ee": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142830,
+    "author": "Erolaz",
+    "unit": "L-lib-7426",
+    "shape": "E12 Fin Finset",
+    "seen": "2026-12-02 07:32:47",
+    "last_seen": "2026-12-02 07:33:35"
+  },
+  "b11ee62762": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142840,
+    "author": "Erolaz",
+    "unit": "L-lib-7421",
+    "shape": "Finset NeZero S ZMod",
+    "seen": "2026-12-02 07:41:21",
+    "last_seen": "2026-12-02 07:49:08"
+  },
+  "cf11a25f46": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142854,
+    "author": "nicohabets",
+    "unit": "L-lib-7428",
+    "shape": "A Bool F Field Fin Finset M Matrix N S Type X",
+    "seen": "2026-12-02 07:56:54"
+  },
+  "ecf5f4bef0": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142868,
+    "author": "lizthegrey",
+    "unit": "L-clb-241",
+    "shape": "NOT Bool C Circuit E FanInTwo Fin L M Monotone2 P Prop T",
+    "seen": "2026-12-02 08:13:14"
+  },
+  "94e150672c": {
+    "family": "",
+    "n": 41,
+    "first_pr": 142883,
+    "author": "kyrod",
+    "unit": "L-lib-7442",
+    "shape": "List Rule T",
+    "seen": "2026-12-02 08:22:36",
+    "last_seen": "2026-12-02 16:09:34"
+  },
+  "d73d5dcef4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 142885,
+    "author": "lizthegrey",
+    "unit": "L-lib-7441",
+    "shape": "Bool E",
+    "seen": "2026-12-02 08:24:10"
+  },
+  "e0184adedf": {
+    "family": "",
+    "n": 2,
+    "first_pr": 142893,
+    "author": "Erolaz",
+    "unit": "L-lib-7431",
+    "shape": "E",
+    "seen": "2026-12-02 08:25:48",
+    "last_seen": "2026-12-02 08:27:24"
+  },
+  "75292a81d7": {
+    "family": "",
+    "n": 13,
+    "first_pr": 143188,
+    "author": "Emenowicz",
+    "unit": "L-lib-7461",
+    "shape": "Fin List",
+    "seen": "2026-12-02 08:41:43",
+    "last_seen": "2026-12-02 09:38:57"
+  },
+  "9b056b5c89": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143348,
+    "author": "sheganinans",
+    "unit": "L-lib-7467",
+    "shape": "Bool C Fin Finset Injective Perm R ZMod",
+    "seen": "2026-12-02 08:51:20"
+  },
+  "821d91dbac": {
+    "family": "",
+    "n": 3,
+    "first_pr": 143368,
+    "author": "k-sandhu",
+    "unit": "L-lib-7464",
+    "shape": "NOT A B CommRing Fin MvPolynomial P Prop R Type",
+    "seen": "2026-12-02 08:53:45",
+    "last_seen": "2026-12-02 09:04:02"
+  },
+  "8979f08fa4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143416,
+    "author": "k-sandhu",
+    "unit": "L-lib-7468",
+    "shape": "NOT B CommRing Fin MvPolynomial P Prop R Type",
+    "seen": "2026-12-02 09:04:04"
+  },
+  "fa433bb758": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143433,
+    "author": "k-sandhu",
+    "unit": "L-lib-7470",
+    "shape": "Field Fin K M Matrix Type",
+    "seen": "2026-12-02 09:12:50"
+  },
+  "2c0baac476": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143436,
+    "author": "bhcir",
+    "unit": "L-lib-7471",
+    "shape": "A B Bool Fin Finset T",
+    "seen": "2026-12-02 09:16:01"
+  },
+  "7e45719577": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143446,
+    "author": "addosama",
+    "unit": "L-lib-7472",
+    "shape": "Bool Fin T",
+    "seen": "2026-12-02 09:21:34"
+  },
+  "92023afea3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143471,
+    "author": "A-SHOJAEI",
+    "unit": "L-meta-114379",
+    "shape": "NOT Bool C Circuit Fin G",
+    "seen": "2026-12-02 09:38:56"
+  },
+  "c9ee5681d3": {
+    "family": "",
+    "n": 1,
+    "first_pr": 143897,
+    "author": "sheganinans",
+    "unit": "L-pcx-739",
+    "shape": "V",
+    "seen": "2026-12-02 09:50:22"
+  },
+  "e3cd0c9253": {
+    "family": "",
+    "n": 2,
+    "first_pr": 146333,
+    "author": "Lapulatos",
+    "unit": "L-lib-7486",
+    "shape": "NOT Bool Clause F Fin Finset P Prop Type",
+    "seen": "2026-12-02 14:15:01",
+    "last_seen": "2026-12-02 14:20:45"
+  },
+  "16fefd56a6": {
+    "family": "",
+    "n": 1,
+    "first_pr": 146388,
+    "author": "ovolee37",
+    "unit": "L-lib-7504",
+    "shape": "A B Bool D Field Fin K M Matrix Type",
+    "seen": "2026-12-02 15:31:29"
+  },
+  "9d57d3d10a": {
+    "family": "",
+    "n": 1,
+    "first_pr": 146424,
+    "author": "koolkao",
+    "unit": "L-lib-7481",
+    "shape": "Bool C Circuit Fin HasCircuitSize M Monotone2",
+    "seen": "2026-12-02 16:12:40"
+  },
+  "4f775aaf2f": {
+    "family": "",
+    "n": 3,
+    "first_pr": 146463,
+    "author": "Lapulatos",
+    "unit": "L-lib-7517",
+    "shape": "Fin Finset N",
+    "seen": "2026-12-02 17:08:31",
+    "last_seen": "2026-12-02 18:26:45"
+  },
+  "f2073c8c3d": {
+    "family": "",
+    "n": 2,
+    "first_pr": 146588,
+    "author": "benh314",
+    "unit": "L-lib-7518",
+    "shape": "A B C CharP DecidableEq Field Fintype K M Matrix Type ZMod",
+    "seen": "2026-12-02 17:25:08",
+    "last_seen": "2026-12-02 17:29:05"
+  },
+  "cf754e582b": {
+    "family": "",
+    "n": 178,
+    "first_pr": 146667,
+    "author": "huangx19",
+    "unit": "L-meta-131007",
+    "shape": "Bool C Circuit FanInTwo Fin Nat",
+    "seen": "2026-12-02 17:34:49",
+    "last_seen": "2026-12-02 18:14:47"
+  },
+  "b5bc222832": {
+    "family": "",
+    "n": 1,
+    "first_pr": 146980,
+    "author": "coolman-377",
+    "unit": "L-lib-7516",
+    "shape": "A Bool Fin",
+    "seen": "2026-12-02 17:50:46"
+  },
+  "a2f9e98669": {
+    "family": "",
+    "n": 2,
+    "first_pr": 147109,
+    "author": "danielkorth",
+    "unit": "L-lib-7524",
+    "shape": "CommRing E R Type",
+    "seen": "2026-12-02 18:25:55",
+    "last_seen": "2026-12-02 18:26:47"
+  },
+  "8bad99ae84": {
+    "family": "",
+    "n": 2,
+    "first_pr": 147107,
+    "author": "anItalianGeek",
+    "unit": "L-lib-7523",
+    "shape": "Bool CommRing R Type ZMod",
+    "seen": "2026-12-02 18:25:56",
+    "last_seen": "2026-12-02 18:28:25"
+  },
+  "9ad1e7d9f4": {
+    "family": "",
+    "n": 1,
+    "first_pr": 147115,
+    "author": "benh314",
+    "unit": "L-lib-7530",
+    "shape": "Fin List W ZMod",
+    "seen": "2026-12-02 18:26:45"
+  }
+}

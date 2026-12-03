@@ -157,12 +157,16 @@ Zama is built to run unattended all night without babysitting:
 
 ---
 
-## Playbook, Templates & Persistent Rules
+## Playbook, Templates, Ledger & Best Practices
 
 - **[Playbook (`docs/PLAYBOOK.md`)](docs/PLAYBOOK.md):** Step-by-step workflow from zero to merged PRs, template-first solver creation, mechanical-first vs agent-second discipline, and overnight operation.
+- **[Best Practices (`docs/BEST_PRACTICES.md`)](docs/BEST_PRACTICES.md):** Field-tested lessons from shipping hundreds of PRs (differential rival-PR extraction, generate-before-lease, macOS E-core/QoS pitfall, second-pass escalation, launchd process-group safety).
 - **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Engineering invariants extracted from real production failures and bottlenecks.
+- **[All 14 Lean 4 Proof Templates (`templates/lean/`)](templates/lean/INDEX.md):** Complete dump of verified Lean 4 proof engines (`lowu_engine`, `v6front_head`, `foud6*`, `six1not*`, `six_livel`, `one_livel`, `onerow_live`, `oneside_p4`, `andcount`).
+- **[Reference C++ Engines (`templates/engines/`)](templates/engines/INDEX.md):** Additional standalone C++17 searchers (`cgp6_1not`, `ge_nopt`, `minc6`, `minc6p`, `minc6p2`).
 - **[Solver Skeleton (`templates/solver_skeleton/`)](templates/solver_skeleton/):** Copy-and-adapt starter (`solver.json`, `solve.py`, `template.lean`) so you never write a solver from scratch.
 - **[Overnight Templates (`templates/overnight/`)](templates/overnight/):** macOS `launchd`, Linux `systemd`, and `night_watch.sh`.
+- **[Verifiable Research Ledger & Wave Catalog (`ledger/`)](ledger/README.md):** Exported SHA-256 `receipts.jsonl`, 55 observed waves (`waves.json`), and 212 `pequalnp.com` statement shapes (`shapes.json`).
 
 ---
 
