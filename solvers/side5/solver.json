@@ -1,0 +1,19 @@
+{
+  "name": "side5",
+  "family": "L-meta-side5",
+  "description": "Side-five table prove/refute units: exact minimum circuit from ra/minc (10 one-hot inputs), witness + decide; a prove unit above the minimum fails, never sent",
+  "match_regex": "Side-five table \\d+: (?:an|no) AND/OR/NOT circuit of at most \\d+ gates",
+  "build": [
+    "sh",
+    "-c",
+    "c++ -O3 -std=c++17 -pthread ra/minc.cpp -o ra/minc"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 80,
+  "priority": 25
+}

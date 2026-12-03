@@ -1,0 +1,19 @@
+{
+  "name": "mono6lb",
+  "family": "L-meta-6x6-mono-lb",
+  "description": "6x6 monotone lower bound child units: ra/mono6lb (lower-bound fork of six_livel), LiveL + gkey DAG certificate",
+  "match_regex": "Prove a \\d+-gate lower bound for six-by-six table \\d+ with monotone AND/OR gates",
+  "build": [
+    "sh",
+    "-c",
+    "c++ -O3 -std=c++17 -pthread ra/mono6lb.cpp -o ra/mono6lb"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30,
+  "priority": 25
+}

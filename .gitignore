@@ -28,3 +28,8 @@ tui/zama-tui
 solvers/inc7/ub7/cgp7
 solvers/inc7/kool/ko
 solvers/sixrow/ra/minc6p
+solvers/foud6lb/ra/foud6
+solvers/foud6ub/ra/cgp6_1not
+solvers/foud6ub/ra/cgp6_anynot
+solvers/mono6lb/ra/mono6lb
+solvers/side5/ra/minc

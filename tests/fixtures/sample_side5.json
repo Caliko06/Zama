@@ -1,0 +1,28 @@
+{
+ "id": "L-meta-133930",
+ "title": "Side-five table 20494787: an AND/OR/NOT circuit of at most 12 gates, fan-in two, earlier wires, right on one row and one column",
+ "statement": "\u2203 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.FanInTwo C \u2227\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 10 C \u2227\n  C.size \u2264 12 \u2227\n  PEqualNP.Represents.Represents (fun (i : Fin 5) (j : Fin 5) => Nat.testBit 20494787 (5 * i.val + j.val)) C",
+ "file": "lean/PEqualNP/Outside/L_meta_133930.lean",
+ "module": "PEqualNP.Outside.L_meta_133930",
+ "imports": [
+  "PEqualNP.Defs"
+ ],
+ "unlocks": "One cell of the side-five size census: the least an AND/OR/NOT circuit for this table on one active row and one active column.",
+ "dead": [],
+ "weight": 60,
+ "parallel": 1,
+ "lane": "main",
+ "depth": 0,
+ "takes_cuts": false,
+ "faithful_by_template": {
+  "template": "size5-not2-signed-bound",
+  "hash": "c98aaf68ca9657131eda5baf45f78a633ad84530762830b8de6a18bb7430a8c8"
+ },
+ "sketch": "For table 20494787, the checker accepted a circuit with AND, OR and NOT gates of size at most 13 on these same inputs. Try sharing a wire or regrouping the marked cells to reach 12 gates. Check a candidate on all 25 choices of one row and one column. The opposite asks for a proof that every such circuit needs more than 12 gates. A witness may take 10 to 60 minutes. An exhaustive lower bound can take longer.",
+ "pr_open": 0,
+ "pr_numbers": [],
+ "held_now": true,
+ "holders_now": 1,
+ "offerable_now": false,
+ "posted_at": "2026-12-03T06:13:45.119Z"
+}

@@ -13,7 +13,7 @@
 [pequalnp.com](https://pequalnp.com) is an open, collaborative attack on circuit lower bounds related to P vs NP. Its desk splits the work into thousands of small Lean 4 *units*: "this 6-input function needs exactly k AND/OR/NOT gates", "no circuit of at most k gates computes this 5x5 table", and so on. Each accepted proof is merged into [`open-goat/pequalnp-proofs`](https://github.com/open-goat/pequalnp-proofs) and earns points.
 
 - **Zama is** an exact-synthesis and certificate engine for those units: native C/C++ search (iterative deepening, CGP, frontier BFS, SAT where useful) finds the optimal circuit and the lower-bound certificate, a family template turns it into a Lean 4 file, and the official checker (`tools/pnp.sh check`) must accept it before anything is sent.
-- **Zama is not** a proof of P vs NP, and it does not prove arbitrary theorems. It covers the theorem families it has a solver for (17 today, listed below); everything else is skipped, never guessed.
+- **Zama is not** a proof of P vs NP, and it does not prove arbitrary theorems. It covers the theorem families it has a solver for (21 today, listed below); everything else is skipped, never guessed.
 - **No AI is required.** Every solver is deterministic and runs offline at $0. An LLM adapter exists only as an optional helper for drafting a solver when a new family appears.
 
 ## How a unit flows
@@ -107,7 +107,7 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 
 ---
 
-## Included Deterministic Solvers (17 Plugins)
+## Included Deterministic Solvers (21 Plugins)
 
 | Solver | Stack | Theorem Family |
 |---|---|---|
@@ -128,6 +128,10 @@ pequalnp.com (/desk/board + tools/pnp.sh)
 | `inc7` | C + Lean-compiled C + Python | Increasing 7-input function circuit size (gate elimination + monotone CGP + native kids search) |
 | `onenot8` | Python (external `ZAMA_ONEGEN`) | 8-vertex edge function, one NOT saves nothing |
 | `t2b` | Python (external `ZAMA_T2GEN`) | Table 2 monotone 6-input prove |
+| `foud6lb` | C++20 + Python + Lean | 6×6 lower-bound child units (unrestricted or one NOT): `foud6` lower-bound-only DAG split into ≤2,000-node kernel chunks |
+| `foud6ub` | C++17 + Python + Lean | 6×6 upper-bound child units (one NOT, unrestricted NOT, monotone): 273-table `cert6` cache, then CGP or kissat |
+| `mono6lb` | C++17 + Lean | 6×6 monotone lower-bound child units (`LiveL+gkey` DAG, lower-bound fork of `sixl`) |
+| `side5` | C++17 + Python + Lean | Side-five table prove/refute units: exact minimum from `minc`, witness + `decide` |
 
 ---
 
@@ -163,6 +167,8 @@ Zama is built to run unattended all night without babysitting:
 
 - **[Playbook (`docs/PLAYBOOK.md`)](docs/PLAYBOOK.md):** Step-by-step workflow from zero to merged PRs, template-first solver creation, mechanical-first vs agent-second discipline, and overnight operation.
 - **[Best Practices (`docs/BEST_PRACTICES.md`)](docs/BEST_PRACTICES.md):** Field-tested lessons from shipping hundreds of PRs (differential rival-PR extraction, generate-before-lease, macOS E-core/QoS pitfall, second-pass escalation, launchd process-group safety).
+- **[Solvers (`docs/SOLVERS.md`)](docs/SOLVERS.md):** What each solver proves, its method and Lean template, and measured generation and Lean check times.
+- **[Field Notes (`docs/FIELD_NOTES.md`)](docs/FIELD_NOTES.md):** Measured lessons from a week of racing: leases vs merge speed, twin units, when the race happens, Lean kernel memory per search node, the 6x6 frontier and dead ends.
 - **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Engineering invariants extracted from real production failures and bottlenecks.
 - **[All 14 Lean 4 Proof Templates (`templates/lean/`)](templates/lean/INDEX.md):** Complete dump of verified Lean 4 proof engines (`lowu_engine`, `v6front_head`, `foud6*`, `six1not*`, `six_livel`, `one_livel`, `onerow_live`, `oneside_p4`, `andcount`).
 - **[Reference C++ Engines (`templates/engines/`)](templates/engines/INDEX.md):** Additional standalone C++17 searchers (`cgp6_1not`, `ge_nopt`, `minc6`, `minc6p`, `minc6p2`).

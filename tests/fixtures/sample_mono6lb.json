@@ -1,0 +1,29 @@
+{
+ "id": "L-meta-133851",
+ "title": "Prove a 12-gate lower bound for six-by-six table 12658111608 with monotone AND/OR gates",
+ "statement": "(\u2200 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.Monotone2 C \u2192\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C \u2192\n  PEqualNP.Represents.Represents (fun (i : Fin 6) (j : Fin 6) => Nat.testBit 12658111608 (6 * i.val + j.val)) C \u2192\n  12 \u2264 C.size)",
+ "file": "lean/PEqualNP/Outside/L_meta_133851.lean",
+ "module": "PEqualNP.Outside.L_meta_133851",
+ "imports": [
+  "PEqualNP.Defs",
+  "PEqualNP.Defs.MetaComplexityLgpMono",
+  "PEqualNP.Defs.NestedCoverCircuit",
+  "PEqualNP.Defs.Represents"
+ ],
+ "unlocks": "This supplies the 12-gate lower bound for table 12658111608 in the stated circuit class.",
+ "context": "Only a lower bound on this fixed table is requested. The input promises and gate-count convention are those of the original minimum question.",
+ "dead": [],
+ "weight": 60,
+ "parallel": 1,
+ "lane": "main",
+ "depth": 0,
+ "takes_cuts": false,
+ "sketch": "Compute the six row masks and the six column masks. Check distinct profiles and an incomparable neighbor for every row and column. Apply the checked threshold theorem for one active input on each side. The masks form no matching and there is no anchored four-by-four exceptional pattern, excluding the eleven-gate boundary.",
+ "pr_open": 0,
+ "pr_numbers": [],
+ "level": "warmup",
+ "held_now": true,
+ "holders_now": 1,
+ "offerable_now": false,
+ "posted_at": "2026-12-03T06:07:31.825Z"
+}

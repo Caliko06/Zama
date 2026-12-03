@@ -1,0 +1,26 @@
+{
+ "id": "L-meta-133886",
+ "title": "Prove a 12-gate lower bound for six-by-six table 14662990051 with unrestricted NOT gates",
+ "statement": "(\u2200 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.FanInTwo C \u2192\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C \u2192\n  PEqualNP.Represents.Represents (fun (i j : Fin 6) => Nat.testBit 14662990051 (6 * i.val + j.val)) C \u2192\n  12 \u2264 C.size)",
+ "file": "lean/PEqualNP/Outside/L_meta_133886.lean",
+ "module": "PEqualNP.Outside.L_meta_133886",
+ "imports": [
+  "PEqualNP.Defs",
+  "PEqualNP.Defs.MetaComplexityLgpMono",
+  "PEqualNP.Defs.NestedCoverCircuit",
+  "PEqualNP.Defs.Represents"
+ ],
+ "unlocks": "This supplies the 12-gate lower bound for table 14662990051 in the stated circuit class.",
+ "context": "Only a lower bound on this fixed table is requested. The input promises and gate-count convention are those of the original minimum question.",
+ "dead": [],
+ "weight": 90,
+ "parallel": 1,
+ "lane": "main",
+ "depth": 0,
+ "takes_cuts": false,
+ "sketch": "Delete zero-based row 0 and column 1, using the restriction lemmas to keep size from increasing. Use row order [0, 1, 2, 3, 4] and column order [4, 1, 3, 0, 2] to identify the checked five-by-five signed table 28106217. Its 12-gate floor applies after relaxing the original gate restrictions.",
+ "pr_open": 0,
+ "pr_numbers": [],
+ "level": "solid",
+ "posted_at": "2026-12-03T07:10:47.817Z"
+}
