@@ -25,14 +25,24 @@ class SolverSpec:
         blob = row_statement_text(row)
         return re.search(self.match_regex, blob, re.DOTALL | re.MULTILINE) is not None
 
-    def build_target(self) -> Path | None:
-        """Return expected native binary path inferred from `-o <out>` in `build`, if any."""
+    def build_targets(self) -> list[Path]:
+        """Return all expected native binary paths inferred from `-o <out>` in `build`."""
         if not self.build:
-            return None
+            return []
+        targets: list[Path] = []
+        if len(self.build) >= 3 and self.build[0] in ("sh", "bash") and self.build[1] == "-c":
+            for m in re.finditer(r"(?:^|\s)-o\s+(\S+)", self.build[2]):
+                targets.append(self.directory / m.group(1))
+            return targets
         for i, tok in enumerate(self.build):
             if tok == "-o" and i + 1 < len(self.build):
-                return self.directory / self.build[i + 1]
-        return None
+                targets.append(self.directory / self.build[i + 1])
+        return targets
+
+    def build_target(self) -> Path | None:
+        """Return primary expected native binary path inferred from `-o <out>` in `build`, if any."""
+        targets = self.build_targets()
+        return targets[0] if targets else None
 
 
 @dataclass
@@ -148,8 +158,8 @@ class SolverRegistry:
         for s in self.solvers:
             if not s.build:
                 continue
-            target = s.build_target()
-            if target is not None and target.is_file():
+            targets = s.build_targets()
+            if targets and all(t.is_file() for t in targets):
                 continue
             try:
                 proc = subprocess.run(

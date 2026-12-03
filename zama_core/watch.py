@@ -4,11 +4,13 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO
 
 from .config import Config
@@ -96,6 +98,112 @@ def guard_lean_processes(
     return killed
 
 
+def _has_live_process_named(name: str) -> bool:
+    try:
+        res = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, timeout=3)
+        return res.returncode == 0
+    except Exception:
+        return True  # fail safe: assume live so we never delete an active lock
+
+
+def recover_stuck_state(
+    cfg: Config,
+    *,
+    events: EventLog | None = None,
+    dry_run: bool = False,
+    max_git_lock_s: int = 60,
+    max_pnp_secs: int = 420,
+    max_solver_secs: int = 240,
+) -> list[str]:
+    """Mechanical self-healing (stuckguard): clear stale git locks and kill hung pnp.sh / solver workers.
+
+    Strictly scoped to `cfg.pnp_repo`, `cfg.runs_dir`, and `cfg.root / 'solvers'` so unrelated
+    processes or repositories are never touched.
+    """
+    actions: list[str] = []
+    now = time.time()
+
+    # 1. Stale .git/index.lock (>max_git_lock_s with no active git process)
+    lock_candidates: list[Path] = [cfg.pnp_repo / ".git" / "index.lock"]
+    worktrees_dir = cfg.pnp_repo / ".git" / "worktrees"
+    if worktrees_dir.is_dir():
+        for wt in worktrees_dir.iterdir():
+            if wt.is_dir():
+                lock_candidates.append(wt / "index.lock")
+    if not _has_live_process_named("git"):
+        for lk in lock_candidates:
+            if not lk.is_file():
+                continue
+            try:
+                age = int(now - lk.stat().st_mtime)
+            except OSError:
+                continue
+            if age > max_git_lock_s:
+                if not dry_run:
+                    try:
+                        lk.unlink()
+                    except OSError:
+                        continue
+                msg = f"unlock_git:{lk} age={age}s"
+                actions.append(msg)
+                if events is not None:
+                    events.emit(
+                        worker="grd",
+                        unit_id="git-lock",
+                        solver="stuckguard",
+                        phase="guard",
+                        status="recovered" if not dry_run else "would_recover",
+                        elapsed_s=float(age),
+                        detail=msg,
+                    )
+
+    # 2. Hung tools/pnp.sh (>max_pnp_secs) & runaway native solvers (>max_solver_secs)
+    pnp_scope = str(cfg.pnp_repo)
+    solver_scope = str(cfg.root / "solvers")
+    try:
+        out = subprocess.check_output(["ps", "-eo", "pid=,etime=,args="], text=True, timeout=5)
+    except Exception:
+        return actions
+
+    for line in out.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid_s, etime_s, args = parts
+        try:
+            pid = int(pid_s)
+            age_s = parse_etime_seconds(etime_s)
+        except ValueError:
+            continue
+
+        kind = ""
+        if "tools/pnp.sh" in args and pnp_scope in args and age_s > max_pnp_secs:
+            kind = f"hung_pnp age={age_s}s"
+        elif solver_scope in args and age_s > max_solver_secs:
+            kind = f"hung_solver age={age_s}s"
+
+        if not kind:
+            continue
+        if not dry_run:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                continue
+        msg = f"kill_pid={pid} {kind}"
+        actions.append(msg)
+        if events is not None:
+            events.emit(
+                worker="grd",
+                unit_id=f"pid-{pid}",
+                solver="stuckguard",
+                phase="guard",
+                status="killed" if not dry_run else "would_kill",
+                elapsed_s=float(age_s),
+                detail=kind,
+            )
+    return actions
+
+
 @dataclass
 class ManagedProc:
     name: str
@@ -121,7 +229,7 @@ class Supervisor:
         enable_autoprobe: bool = True,
         enable_distill: bool = True,
         max_rss_mb: int = 8192,
-        max_lean_secs: int = 300,
+        max_lean_secs: int = 240,
     ) -> None:
         self.cfg = cfg
         self.max_rss_mb = max_rss_mb
@@ -208,6 +316,7 @@ class Supervisor:
             events=self.events,
             scope_substr=str(self.cfg.runs_dir),
         )
+        recover_stuck_state(self.cfg, events=self.events)
 
     def stop_all(self) -> None:
         self._stop = True
@@ -315,6 +424,11 @@ def ensure_supervisor_running(
         cmd.append("--no-autoprobe")
     if not enable_distill:
         cmd.append("--no-distill")
+    # On macOS, wrap detached supervisor with `caffeinate -is` so overnight runs never sleep.
+    if sys.platform == "darwin" and os.environ.get("ZAMA_NO_CAFFEINATE", "0") != "1":
+        caf = shutil.which("caffeinate")
+        if caf:
+            cmd = [caf, "-is", *cmd]
     log_f = (log_dir / "supervisor.log").open("a", encoding="utf-8")
     subprocess.Popen(
         cmd,

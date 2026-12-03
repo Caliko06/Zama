@@ -86,11 +86,11 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 
 | Solver | Type | Target family |
 |---|---|---|
-| `value6` | C + Python + Lean | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`, native `u64` CGP + slice-cut kernel certificate) |
+| `value6` | C/C++17 + Python + Lean | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`, LB-first `lowu_gen` + multi-thread `cgp6_fast` + `v6front` chunked-BFS `k=12..14` + `gen10_dev` fallback) |
 | `value7` | C + Python + Lean | 7-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 7`, native `u128` CGP + LRAT-free cut oracle) |
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
-| `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via compact bitLane DAG |
+| `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via bitLane DAG + `foud6nb` + `foud6split` cascade |
 | `sixl` | C++20 + Lean | 6x6 monotone one-active-row-and-column (LiveL+gkey DAG) |
 | `onerow` | C++20 + Lean | 5x5 one-active-row-and-column exact circuit size |
 | `onerowl` | C++20 + Lean | 5x5 one-active-row-and-column LiveL+gkey (k=2..12) |
@@ -157,6 +157,15 @@ Configure `ZAMA_AI_PROVIDERS` in `.env` in priority order (leave empty for 100% 
 - `openai` — any OpenAI-compatible API (vLLM, LM Studio, OpenRouter, OpenAI) via `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`
 - `claude` — local `claude` CLI
 - `codex` — local `codex` CLI
+
+---
+
+## Playbook, Templates & Overnight Operation
+
+- **[Playbook (`docs/PLAYBOOK.md`)](docs/PLAYBOOK.md):** Template-first solver creation, exact path from zero to merged PRs, mechanical-first vs agent-second discipline, and unattended overnight operation.
+- **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Actionable engineering invariants extracted from real production bottlenecks (load caps, 240s Lean guard, LB-first cascades, stuckguard self-healing, two-gate zero-dup PR guard).
+- **[Solver Skeleton (`templates/solver_skeleton/`)](templates/solver_skeleton/):** Copy-and-adapt starter (`solver.json`, `solve.py`, `template.lean`) so you never start a solver from scratch.
+- **[Overnight Templates (`templates/overnight/`)](templates/overnight/):** macOS `launchd` (`caffeinate -is`), Linux `systemd`, and zero-token `night_watch.sh` guardian.
 
 ---
 

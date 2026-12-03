@@ -613,7 +613,7 @@ int main(int argc, char **argv) {
 
     int root_idxs[31], nrf = 0;
     int best5L = ndim5 ? NODES[dim5_idxs[0]].L : 0;
-    for (int i = 0; i < ndim5 && nrf < 16; i++) {
+    for (int i = 0; i < ndim5 && nrf < 24; i++) {
         int d5i = dim5_idxs[i];
         if (NODES[d5i].L < best5L) break;
         uint64_t Z5 = NODES[d5i].Z;
@@ -623,7 +623,7 @@ int main(int argc, char **argv) {
         for (int v = 0; v < 6; v++) if (trivW(Z5, VARTABS[v])) { fv = v; break; }
         if (fv < 0) continue;
         int added = 0;
-        for (int p = 0; p < 64 && added < 5 && nrf < 16 && NNODES < 508; p++) {
+        for (int p = 0; p < 64 && added < 10 && nrf < 24 && NNODES < 508; p++) {
             if ((Z5 >> p) & 1ULL) continue;
             int q = p ^ (1 << fv);
             if (((T >> p) & 1ULL) == ((T >> q) & 1ULL)) continue;
@@ -644,16 +644,16 @@ int main(int argc, char **argv) {
             }
         }
     }
-    for (int i = 0; i < ndim5 && nrf < 24; i++) root_idxs[nrf++] = dim5_idxs[i];
+    for (int i = 0; i < ndim5 && nrf < 30; i++) root_idxs[nrf++] = dim5_idxs[i];
 
-    uint64_t rfZ[24]; int rfL[24];
+    uint64_t rfZ[31]; int rfL[31];
     for (int i = 0; i < nrf; i++) { rfZ[i] = NODES[root_idxs[i]].Z; rfL[i] = NODES[root_idxs[i]].L; }
 
     int rflip = 0, rnpts = 0, rpts[32]; uint64_t rmask = 0;
     Trace rtr; tr_init(&rtr);
     double rem_ms = total_ms - (now_ms() - t_start);
     if (rem_ms < 500.0) rem_ms = 500.0;
-    int ok = prove_Z(FULL64, T, target_L - 1, rfZ, rfL, nrf, 1, 90000, rem_ms, &rflip, &rmask, rpts, &rnpts, &rtr);
+    int ok = prove_Z(FULL64, T, target_L - 1, rfZ, rfL, nrf, 1, 135000, rem_ms, &rflip, &rmask, rpts, &rnpts, &rtr);
     if (!ok) {
         printf("{\"ok\":false,\"L\":%d,\"ms\":%.1f,\"ndim5\":%d,\"best5\":%d}\n",
                target_L, now_ms() - t_start, ndim5, best5L);

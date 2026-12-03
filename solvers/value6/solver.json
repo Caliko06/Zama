@@ -1,14 +1,12 @@
 {
   "name": "value6",
   "family": "L-meta-value6",
-  "description": "Self-contained 6-input exact AND/OR/NOT fan-in-two circuit size solver (native u64 CGP + slice-cut kernel certificate)",
+  "description": "Self-contained 6-input exact AND/OR/NOT fan-in-two circuit size solver (LB-first LowU+Markov + cgp6_fast + v6front chunked-BFS k=12..14 + gen10_dev fallback)",
   "match_regex": "The six-input function with table \\d+ has an AND/OR/NOT circuit of fan-in two with at most VALUE gates, and none smaller",
   "build": [
-    "cc",
-    "-O3",
-    "cgp6.c",
-    "-o",
-    "cgp6"
+    "sh",
+    "-c",
+    "cc -O3 cgp6.c -o cgp6 && cc -O3 lowu_gen.c -o lowu_gen && c++ -O3 -std=c++17 -pthread cgp6_fast.cpp -o cgp6_fast && c++ -O3 -std=c++17 v6front.cpp -o v6front"
   ],
   "command": [
     "python3",

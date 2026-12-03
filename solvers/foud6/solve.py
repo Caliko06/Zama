@@ -209,44 +209,78 @@ theorem PEqualNP.Outside.{uid} : (∃ C : PEqualNP.CircuitLowerBounds.Circuit,
     return "\n".join(parts)
 
 
+def _run_cascade_fallback(script_name: str, row_path: str, out_dir: str) -> bool:
+    script = os.path.join(HERE, script_name)
+    if not os.path.isfile(script):
+        return False
+    proc = subprocess.run(
+        [sys.executable, script, row_path, out_dir],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    if proc.returncode == 0 and proc.stdout.strip().startswith("OK "):
+        print(proc.stdout.strip())
+        return True
+    if proc.stderr.strip():
+        print(f"[{script_name}] {proc.stderr.strip()[-200:]}", file=sys.stderr)
+    return False
+
+
 def main() -> None:
     if len(sys.argv) < 3:
         print("usage: solve.py <row.json> <out_dir>", file=sys.stderr)
         sys.exit(2)
-    with open(sys.argv[1], encoding="utf-8") as f:
+    row_path = sys.argv[1]
+    with open(row_path, encoding="utf-8") as f:
         row = json.load(f)
     out_dir = sys.argv[2]
     os.makedirs(out_dir, exist_ok=True)
     budget = os.environ.get("FOUD6_BUDGET", "25")
 
     unit_id, T, k_hint, max_not = extract_T_and_hint(row)
-    proc = subprocess.run(
-        [BIN, str(T), str(k_hint), str(budget), str(max_not)],
-        capture_output=True,
-        text=True,
-        timeout=int(float(budget)) + 15,
-    )
-    if proc.returncode != 0:
-        print(proc.stderr.strip(), file=sys.stderr)
-        print(proc.stdout.strip(), file=sys.stderr)
-        sys.exit(1)
-    data = json.loads(proc.stdout.strip())
-    if not data.get("ok"):
-        print(json.dumps(data), file=sys.stderr)
-        sys.exit(1)
-    max_nodes = int(os.environ.get("FOUD6_MAX_NODES", "0"))
-    if max_nodes > 0 and int(data.get("search_nodes", 0)) > max_nodes:
-        print(f"SKIP: search_nodes={data['search_nodes']} > FOUD6_MAX_NODES={max_nodes}", file=sys.stderr)
-        sys.exit(1)
+    primary_ok = False
+    try:
+        proc = subprocess.run(
+            [BIN, str(T), str(k_hint), str(budget), str(max_not)],
+            capture_output=True,
+            text=True,
+            timeout=int(float(budget)) + 15,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            data = json.loads(proc.stdout.strip())
+            max_nodes = int(os.environ.get("FOUD6_MAX_NODES", "0"))
+            if data.get("ok") and not (max_nodes > 0 and int(data.get("search_nodes", 0)) > max_nodes):
+                num = re.sub(r"^L-", "", unit_id).replace("-", "_")
+                k = int(data["k"])
+                uid = f"V_{num}__k{k}"
+                out_path = os.path.join(out_dir, f"{uid}.lean")
+                lean_src = emit_lean(uid, T, data, max_not=max_not)
+                if len(lean_src.encode("utf-8")) < 524288:
+                    with open(out_path, "w", encoding="utf-8") as f:
+                        f.write(lean_src)
+                    print(f"OK {out_path} k={k} dag={data['dag_len']} nodes={data['search_nodes']}")
+                    primary_ok = True
+        else:
+            if proc.stderr.strip():
+                print(proc.stderr.strip()[:240], file=sys.stderr)
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError) as exc:
+        print(f"[foud6] primary failed: {exc}", file=sys.stderr)
 
-    num = re.sub(r"^L-", "", unit_id).replace("-", "_")
-    k = int(data["k"])
-    uid = f"V_{num}__k{k}"
-    out_path = os.path.join(out_dir, f"{uid}.lean")
-    lean_src = emit_lean(uid, T, data, max_not=max_not)
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write(lean_src)
-    print(f"OK {out_path} k={k} dag={data['dag_len']} nodes={data['search_nodes']}")
+    if primary_ok:
+        return
+
+    # Cascade 2: exact noptNB + root-splitting (<=1 NOT only)
+    if max_not == 1 and os.path.isfile(os.path.join(HERE, "foud6nb")):
+        if _run_cascade_fallback("foud6nb_emit.py", row_path, out_dir):
+            return
+
+    # Cascade 3: rootFree_split cascade (<=1 NOT, <=2 NOT, or unrestricted NOT)
+    if os.path.isfile(os.path.join(HERE, "foud6split")):
+        if _run_cascade_fallback("foud6split_emit.py", row_path, out_dir):
+            return
+
+    sys.exit(1)
 
 
 if __name__ == "__main__":

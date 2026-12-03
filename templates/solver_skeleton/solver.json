@@ -1,0 +1,14 @@
+{
+  "name": "my_family",
+  "family": "L-meta-my-family",
+  "description": "Template-driven deterministic solver (replace with your family description)",
+  "match_regex": "REPLACE_WITH_STATEMENT_OR_TITLE_REGEX",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 60
+}
