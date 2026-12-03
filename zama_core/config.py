@@ -44,6 +44,8 @@ def _parse_env_file(path: Path) -> dict[str, str]:
 def load_config(root: Path | None = None) -> Config:
     root_dir = (root or Path(__file__).resolve().parent.parent).resolve()
     file_env = _parse_env_file(root_dir / ".env")
+    if file_env.get("ZAMA_SSH_KEY") and "ZAMA_SSH_KEY" not in os.environ:
+        os.environ["ZAMA_SSH_KEY"] = file_env["ZAMA_SSH_KEY"]
 
     def get(key: str, default: str = "") -> str:
         if key in os.environ:

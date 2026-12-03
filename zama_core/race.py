@@ -277,7 +277,7 @@ def run_race(
     solve_ahead: bool = True,
     burst_claim: int = 0,
     once: bool = True,
-    poll_s: int = 12,
+    poll_s: int = 4,
     board_source: str | None = None,
     skip_claimed: bool = True,
     max_units: int = 0,
@@ -479,6 +479,7 @@ def run_race(
                         "solve_elapsed_s": sres.elapsed_s,
                         "value_k": value_k,
                         "reserved": bool(row.get("reserved")),
+                        "row": row,
                     }))
                     handed_off = True
                     break
@@ -498,6 +499,23 @@ def run_race(
             unit_id = job["unit_id"]
             handed_off = False
             try:
+                # Shipping parity: when submitting live via solve_ahead, skip duplicate standalone Lean check
+                # because submit_ahead runs the authoritative `tools/pnp.sh check <id>` + `submit <id>` once.
+                if submit and not standalone_lean and solve_ahead:
+                    with ledger_lock:
+                        ledger.upsert_unit(
+                            unit_id,
+                            state="VERIFIED_PENDING_SUBMIT",
+                            solver=job["solver"],
+                            lean_path=str(job["lean_path"]),
+                            worker=wname,
+                            detail=f"{job['size_bytes']} B",
+                        )
+                    job["total_elapsed_s"] = job["solve_elapsed_s"]
+                    submit_q.put(job)
+                    handed_off = True
+                    continue
+
                 with ledger_lock:
                     ledger.upsert_unit(unit_id, state="VERIFYING", solver=job["solver"], worker=wname, detail=f"{job['size_bytes']} B")
                 events.emit(worker=wname, unit_id=unit_id, solver=job["solver"], phase="check", status="checking")

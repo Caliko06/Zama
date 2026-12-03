@@ -338,14 +338,14 @@ class UpstreamBridge:
                     return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
                 if not self.has_local_lease(unit_id):
                     _row, lease_res = self.next_unit(proof_of=unit_id)
-                    if lease_res.rc != 0:
+                    out_low = (lease_res.stdout + "\n" + lease_res.stderr).lower()
+                    if "waits for review" in out_low or "already proved" in out_low:
+                        return CommandResult(1, lease_res.stdout, (lease_res.stdout.strip() or lease_res.stderr.strip()), lease_res.elapsed_s)
+                    if lease_res.rc != 0 or not self.has_local_lease(unit_id):
                         self._ensure_unleased_receipt(unit_id, lean_file, row)
                         if value_k is not None:
                             self.set_value(unit_id, value_k)
                         return self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=True)
-                    out_low = (lease_res.stdout + "\n" + lease_res.stderr).lower()
-                    if "waits for review" in out_low or "already proved" in out_low:
-                        return CommandResult(1, lease_res.stdout, (lease_res.stdout.strip() or lease_res.stderr.strip()), lease_res.elapsed_s)
                 if value_k is not None:
                     self.set_value(unit_id, value_k)
                 res = self.submit(unit_id, lean_file, timeout_s=timeout_s, unleased=False)

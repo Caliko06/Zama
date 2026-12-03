@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import time
@@ -25,13 +26,19 @@ class FleetNode:
         return self.target == "local"
 
     def _mux_opts(self) -> list[str]:
-        return [
+        opts = [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=5",
             "-o", "ControlMaster=auto",
             "-o", "ControlPath=/tmp/zama_ssh_%C",
             "-o", "ControlPersist=300",
         ]
+        key = os.environ.get("ZAMA_SSH_KEY", "").strip()
+        if key:
+            kp = Path(key).expanduser()
+            if kp.is_file():
+                opts += ["-i", str(kp)]
+        return opts
 
     def ssh_args(self) -> list[str]:
         args = ["ssh", *self._mux_opts()]
