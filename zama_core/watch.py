@@ -33,8 +33,8 @@ def parse_etime_seconds(etime: str) -> int:
 
 
 def guard_lean_processes(
-    max_rss_mb: int = 8192,
-    max_secs: int = 300,
+    max_rss_mb: int = 13312,
+    max_secs: int = 420,
     events: EventLog | None = None,
     dry_run: bool = False,
     scope_substr: str | None = None,
@@ -228,12 +228,12 @@ class Supervisor:
         submit: bool = False,
         enable_autoprobe: bool = True,
         enable_distill: bool = True,
-        max_rss_mb: int = 8192,
-        max_lean_secs: int = 240,
+        max_rss_mb: int = 13312,
+        max_lean_secs: int = 420,
     ) -> None:
         self.cfg = cfg
-        self.max_rss_mb = max_rss_mb
-        self.max_lean_secs = max_lean_secs
+        self.max_rss_mb = int(os.environ.get("ZAMA_MAX_RSS_MB") or max_rss_mb)
+        self.max_lean_secs = int(os.environ.get("ZAMA_MAX_LEAN_SECS") or max_lean_secs)
         self.events = EventLog(cfg.runs_dir / "events.jsonl")
         self.pids_path = cfg.runs_dir / "pids.json"
         self.lock_path = cfg.runs_dir / ".supervisor.lock"

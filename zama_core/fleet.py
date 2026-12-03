@@ -249,7 +249,7 @@ if handle:
     env['PNP_HANDLE'] = handle
 env['PNP_MODEL'] = model
 
-def run(cmd, to=240):
+def run(cmd, to=360):
     try:
         p = subprocess.run(cmd, cwd=str(repo), env=env, capture_output=True, text=True, timeout=to)
         return p.returncode, p.stdout, p.stderr
@@ -404,7 +404,7 @@ class RemoteSubmitBridge:
                 input=payload,
                 capture_output=True,
                 text=True,
-                timeout=max(timeout_s, 360),
+                timeout=max(timeout_s, 420),
             )
             elapsed = time.monotonic() - t0
             if proc.returncode != 0 or not proc.stdout.strip():

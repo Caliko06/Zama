@@ -260,7 +260,7 @@ class UpstreamBridge:
             return json.loads(rp.read_text(encoding="utf-8")), res
         return {"id": uid, "raw_output": res.stdout}, res
 
-    def check(self, unit_id: str, lean_file: Path, timeout_s: int = 240) -> CommandResult:
+    def check(self, unit_id: str, lean_file: Path, timeout_s: int = 360) -> CommandResult:
         gap_file = self._gap_file(unit_id)
         if gap_file and lean_file.is_file():
             if (self.pnp_repo / ".git").exists() and (self.pnp_repo / "lean" / "PEqualNP").is_dir():
@@ -272,7 +272,7 @@ class UpstreamBridge:
             shutil.copy2(lean_file, dst)
         return self._run(["check", unit_id], timeout_s=timeout_s)
 
-    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 240) -> CommandResult:
+    def check_standalone_lean(self, lean_file: Path, timeout_s: int = 360) -> CommandResult:
         """Verify a standalone .lean file directly using upstream Lean toolchain (no desk lease needed)."""
         t0 = time.monotonic()
         lean_dir = self.pnp_repo / "lean"
@@ -308,9 +308,9 @@ class UpstreamBridge:
             shutil.copy2(lean_file, dst)
             if self._lean_sem is not None:
                 with self._lean_sem:
-                    chk = self._run(["check", unit_id], timeout_s=max(240, timeout_s))
+                    chk = self._run(["check", unit_id], timeout_s=max(360, timeout_s))
             else:
-                chk = self._run(["check", unit_id], timeout_s=max(240, timeout_s))
+                chk = self._run(["check", unit_id], timeout_s=max(360, timeout_s))
             if chk.rc != 0:
                 return chk
         cmd = ["submit", unit_id]
