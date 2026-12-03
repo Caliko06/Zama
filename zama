@@ -477,7 +477,7 @@ def main() -> int:
 
     wp = sub.add_parser("watch", help="Supervisor watchdog (keeps race + autoprobe + distill alive + Lean RSS/time guard)")
     wp.add_argument("--workers", type=int, default=4)
-    wp.add_argument("--lean-slots", type=int, default=2)
+    wp.add_argument("--lean-slots", type=int, default=1)
     wp.add_argument("--submit-slots", type=int, default=1)
     wp.add_argument("--submit", action="store_true")
     wp.add_argument("--no-autoprobe", action="store_true")
@@ -491,7 +491,7 @@ def main() -> int:
 
     shp = sub.add_parser("ship", aliases=["shipping"], help="Full Shipping mode: race + autoprobe + distill + watchdog + live TUI in 1 command")
     shp.add_argument("--workers", type=int, default=4)
-    shp.add_argument("--lean-slots", type=int, default=2)
+    shp.add_argument("--lean-slots", type=int, default=1)
     shp.add_argument("--submit-slots", type=int, default=1)
     shp.add_argument("--submit", action="store_true")
     shp.add_argument("--no-autoprobe", action="store_true")
