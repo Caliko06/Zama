@@ -410,6 +410,8 @@ fn reason(d: &str) -> String {
         else if l.contains("not handed out to you") || l.contains("someone else") { "held by someone else" }
         else if l.contains("timeout") || l.contains("rc=124") { "timed out" }
         else if l.contains("oom") || l.contains("137") { "out of memory" }
+        else if l.contains("terminated") && l.contains("git fetch") { "git fetch killed" }
+        else if l.contains("stop notice") { "GitHub stop notice unreadable" }
         else { "" };
     if !r.is_empty() { return r.to_string() }
     let s = d.trim().replace(" | ", " ").replace('|', " ").replace("/Users/angeldamian/", "~/");
@@ -1072,7 +1074,9 @@ fn main() {
         let logged: HashSet<&str> = ev.iter().filter(|e| e.kind == "SUBMITTED")
             .filter_map(|e| e.detail.split_whitespace().find(|w| w.starts_with('#'))).collect();
         mainb.push(rule("root@mini", &format!("tail -f zama air github{}", if verbose { " --all" } else { "" }), mw));
-        let log_room = main_h.saturating_sub(mainb.len());
+        // The log is a glance, not the page: cap it so pipeline/scoreboard keep the screen.
+        let log_cap = if verbose { usize::MAX } else { (hgt / 4).clamp(4, 8) };
+        let log_room = main_h.saturating_sub(mainb.len()).min(log_cap);
         struct Line { hms: String, src: String, unit: String, col: &'static str, glyph: &'static str, msg: String, n: usize, born: Option<Instant>, seed: u64 }
         let mut lines: Vec<Line> = Vec::new();
         for (i, e) in ev.iter().enumerate().rev().take(4000).collect::<Vec<_>>().into_iter().rev() {
