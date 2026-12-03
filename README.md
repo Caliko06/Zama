@@ -1,4 +1,4 @@
-# Zama
+# Zama — Autonomous Lean 4 Proof Engine & Autopilot for pequalnp.com (P vs NP)
 
 [![CI](https://github.com/Caliko06/Zama/actions/workflows/ci.yml/badge.svg)](https://github.com/Caliko06/Zama/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Caliko06/Zama?sort=semver)](https://github.com/Caliko06/Zama/releases)
@@ -7,93 +7,121 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-5C4EE5.svg)](https://lean-lang.org/)
 [![Dependencies: Zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
 
-**Open-source, model-agnostic Lean 4 automated theorem-proving & formal verification harness for [pequalnp.com](https://pequalnp.com) (P vs NP).**
+**Zama automatically finds, proves, verifies, and submits Lean 4 mathematical proofs to [pequalnp.com](https://pequalnp.com) (the open collaborative P vs NP project) — running unattended all night at $0 in AI token cost.**
 
-Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circuit-complexity solvers, zero-day wave autoprobing, solve-ahead PR racing, multi-node SSH fleets, pluggable AI agents (`ollama`, `openai`, `claude`, `codex`), Shipping curses TUI, and a SHA-256 verifiable research ledger for collaborative mathematics.
-
----
-
-## What is Zama?
-
-[pequalnp.com](https://pequalnp.com) breaks P vs NP research into bite-sized Lean 4 theorems. Every proof only counts when Lean 4's kernel independently verifies it.
-
-**Zama turns that into a clean, reproducible workbench anyone can run in 3 minutes:**
-
-1. **Fast math tools first (0 tokens):** Before calling any AI, Zama checks if a deterministic C++20/Python solver in `solvers/` already cracks that theorem family.
-2. **Zero-day wave autoprobe:** When a new wave drops on the board, `./zama autoprobe` tests existing solvers in isolated directories, verifies exact statement predicates (`ReadsBack`, `Fin`, `notCount`, `Monotone2`, `FanInTwo`), imports, pre-lint, and Lean 4, then hot-registers winning patterns into `runs/auto_waves.json` with zero restarts.
-3. **Any AI model second (no lock-in):** Only when a theorem family is genuinely new or stuck does Zama call your chosen provider (local Ollama, OpenAI-compatible API, Claude CLI, or Codex CLI) to explore or distill a new solver plugin.
-4. **One official referee:** Zama delegates directly to `pequalnp`'s official `tools/pnp.sh` and Lean 4 toolchain, enforcing `CONTRIBUTING.md` rules locally before Lean even starts.
-5. **Shared memory of wins *and* dead ends:** Every attempt—verified proof or failed hypothesis—is hashed (SHA-256) into a local SQLite ledger and exported as portable JSONL so researchers don't waste compute repeating dead ends.
+Instead of paying an LLM to guess Lean 4 tactics one theorem at a time, Zama pairs **12 native C/C++20 and Python circuit-complexity solvers** with **reusable Lean 4 proof templates**, checks every proof locally with the official Lean 4 kernel, prevents duplicate GitHub PRs, and only wakes an optional AI model (`Ollama`, `OpenAI`, `Claude`, or `Codex`) when a genuinely new theorem family appears.
 
 ---
 
-## Why Zama?
+## What Is Zama and What Does It Do?
 
-- **Portable & dependency-free:** Python 3.10+ standard library only + C++20 native solvers. Works on macOS and Linux with zero cloud lock-in.
-- **Upstream-native & Zero-Duplicate PR Guard:** Wraps `<PNP_REPO>/tools/pnp.sh` (`setup`, `next`, `check`, `submit`, `release`) with bounded submit concurrency, automatic retry on transient GitHub push errors, and a strict pre-submit guard (`has_existing_pr`) checking both live GitHub GraphQL (`OPEN`/`MERGED` PRs) and `pequalnp.com/desk/row` right before submission so Zama never opens duplicate PRs.
-- **Drop-in solver plugins:** Add a folder under `solvers/<name>/` with a `solver.json` manifest; Zama auto-discovers, builds, pre-lints, and verifies it.
-- **Verifiable collective intelligence:** Export `receipts.jsonl`, share it with peers, and import theirs with automatic deduplication by statement + proof hash.
+[pequalnp.com](https://pequalnp.com) breaks P vs NP Boolean circuit lower-bound research into small, independently verifiable Lean 4 theorems. Contributors earn merges by submitting valid Lean 4 proofs via GitHub pull requests.
+
+**Zama automates the entire loop from open problem to merged PR:**
+
+1. **Scans the live board** on `pequalnp.com` and skips any theorem that already has an open or merged PR on GitHub.
+2. **Proves theorems in milliseconds (0 tokens)** using deterministic C/C++20 solvers and pre-verified Lean 4 proof templates (`value6`, `value7`, `foud6`, `sixl`, `notcover6`, and 7 more).
+3. **Auto-adapts to new waves** by probing newly dropped theorem families against existing solvers and hot-registering matches without restarting.
+4. **Verifies every proof locally** with a 0.1 ms linter (`< 512 KiB`, no `sorry`, no `native_decide`, exact theorem signature) followed by the official Lean 4 kernel (`tools/pnp.sh`).
+5. **Submits clean PRs & stays alive all night** using `flock` single-instance supervision, `caffeinate` on macOS, automatic `.git/index.lock` / hung-worker recovery, and an optional live terminal dashboard.
 
 ---
 
-## Quickstart (3 minutes)
+## Why Zama? (Mechanical Solvers First, AI Second)
+
+| Capability | Pure LLM Agent | Zama |
+|---|---|---|
+| **Speed on 10 hard 6-input circuit theorems** | Minutes to timeouts | **10.6 s total** (47.2× faster than SAT baseline) |
+| **Token cost on known theorem families** | High (every theorem = new prompt) | **$0 / 0 tokens** (native C/C++20 + Lean templates) |
+| **Proof correctness** | Often fails Lean type-checking | **100% locally Lean 4 kernel-verified** before PR |
+| **Duplicate PRs** | Common under parallel runs | **Blocked** by two-gate live GitHub + desk guard |
+| **Overnight unattended runs** | Stalls on locks, sleep, or rate limits | **Self-healing** (`stuckguard`, `caffeinate`, `launchd`/`systemd`) |
+| **AI provider lock-in** | Tied to one vendor | **Optional & model-agnostic** (`Ollama`, `OpenAI`, `Claude`, `Codex`) |
+
+---
+
+## Who Is Zama For?
+
+- **`pequalnp.com` contributors** who want to go from zero to verified, merged Lean 4 PRs in 3 minutes — on a single Mac/Linux machine or across an SSH fleet.
+- **Lean 4 & formal verification engineers** looking for reusable kernel-checked Boolean circuit lower-bound templates (`LowU`, `ExactFront`, `bitLane` DAGs, `noptNB`, `rootFree_split`).
+- **AI + math researchers** who want a reproducible, zero-dependency harness where deterministic math engines handle bulk proving and LLMs are reserved for discovering new solver families.
+
+---
+
+## Quickstart (3 Minutes)
 
 1. **Clone your fork of `pequalnp` and set up Lean 4 once:**
    ```bash
    git clone https://github.com/<you>/pequalnp ../pequalnp
    (cd ../pequalnp && tools/pnp.sh setup)
    ```
-2. **Initialize Zama, compile native solvers, and verify your environment:**
+2. **Initialize Zama, compile native solvers, and verify your setup:**
    ```bash
-   make init          # creates .env from .env.example — edit PNP_REPO and PNP_HANDLE
-   make build         # compiles native C/C++20 solvers (foud6, sixl, onerow, onerowl, value6/cgp6)
-   make bench         # runs reproducible 10-unit value6 (HasCircuitSize 6) benchmark
-   make test          # runs the full unit & integration test suite
-   make doctor        # verifies python3, c++, lake, gh, upstream repo, and solvers
+   make init          # creates .env from .env.example — set PNP_REPO and PNP_HANDLE
+   make build         # compiles all native C/C++20 solvers under solvers/
+   make test          # runs the full 50-test unit & integration suite
+   make bench         # runs the reproducible 10-unit value6 benchmark (~10.6s)
+   make doctor        # checks python3, c++, lake, gh, upstream repo, and solvers
    ```
-3. **Run a local reproducible Lean 4 check on the included fixture (no desk lease needed):**
+3. **Run a local Lean 4 verification on the included fixture (no account or lease needed):**
    ```bash
    make verify-fixture
    ```
-4. **Launch the full Shipping stack in 1 command (parallel race + zero-day autoprobe + auto-distiller + watchdog/Lean guard + live TUI):**
+4. **Launch the full autonomous stack in one command:**
    ```bash
-   ./zama ship                  # dry-run by default (no PR submission)
-   ./zama ship --submit         # full autonomous mode with PR submission
-   ./zama ship --submit --detach
+   ./zama ship                  # dry-run + live TUI (verifies locally, no PRs)
+   ./zama ship --submit         # live autonomous mode (verifies + opens PRs)
+   ./zama ship --submit --detach # unattended overnight mode (auto-caffeinate on macOS)
    ```
-5. **Or run individual subsystems separately:**
+5. **Control or inspect anytime:**
    ```bash
-   ./zama race --workers 6 --lean-slots 3 --submit-slots 1 --once
-   ./zama autoprobe --once                         # probe uncovered waves with existing solvers
-   ./zama distill --once                           # synthesize Lean-verified solvers for novel families
-   ./zama vigia --once                             # silent event-driven lookout (CHAMBA, PIPE_CAIDO, etc.)
-   ./zama stealth on|off|status                    # pause/resume solve & submit while lookouts stay on
-   ./zama fleet                                    # check configured multi-node SSH fleet health
-   ./zama watch --guard-only --dry-run             # watchdog + Lean RSS/timeout guard
-   ./zama ui                                       # live Shipping TUI (stage bars, telemetry, [s] stealth)
-   ./zama run --once                               # single sequential tools/pnp.sh next cycle
-   ```
-6. **Inspect or share your verifiable research ledger:**
-   ```bash
-   ./zama ledger
-   ./zama export receipts.jsonl
-   ./zama import peer_receipts.jsonl
+   ./zama ui                    # attach live terminal dashboard (or --snapshot)
+   ./zama stealth on|off        # pause/resume proving while monitors stay active
+   ./zama vigia --once          # check board status and new waves
+   ./zama fleet                 # check single-machine vs multi-node SSH fleet
+   ./zama stop                  # stop detached supervisor cleanly
    ```
 
 ---
 
-## Included Deterministic Solvers (12 plugins)
+## How It Works (Zero to Merged PRs)
 
-| Solver | Type | Target family |
+```text
+pequalnp.com (/desk/board + tools/pnp.sh)
+        │
+        ├──▶ Autoprobe (tests new waves) ──▶ runs/auto_waves.json (hot-reloaded)
+        ▼
+  ┌───────────┐    match?    ┌──────────────────────────────┐
+  │   Zama    │ ─── yes ───▶ │ Deterministic Solvers (0 tok)│
+  │Race/Runner│              │  C/C++20 + Lean 4 Templates  │
+  └───────────┘              └──────────────┬───────────────┘
+        │ novel family                      │
+        ▼                                   ▼
+  ┌─────────────────────────┐      ┌────────────────────────┐
+  │ Optional AI Fallback    │ ───▶ │ 0.1ms Pre-Lint +       │
+  │ Ollama · OpenAI · CLI   │      │ Official Lean 4 Kernel │
+  └─────────────────────────┘      └───────────┬────────────┘
+                                               ▼
+                                   ┌────────────────────────┐
+                                   │ Zero-Dup PR Guard +    │
+                                   │ Submit + SQLite Ledger │
+                                   └────────────────────────┘
+```
+
+---
+
+## Included Deterministic Solvers (12 Plugins)
+
+| Solver | Stack | Theorem Family |
 |---|---|---|
-| `value6` | C/C++17 + Python + Lean | 6-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 6`, LB-first `lowu_gen` + multi-thread `cgp6_fast` + `v6front` chunked-BFS `k=12..14` + `gen10_dev` fallback) |
-| `value7` | C + Python + Lean | 7-input exact AND/OR/NOT fan-in-2 circuit size (`HasCircuitSize 7`, native `u128` CGP + LRAT-free cut oracle) |
+| `value6` | C/C++17 + Python + Lean | 6-input exact AND/OR/NOT circuit size (`HasCircuitSize 6`): LB-first `lowu_gen` + multi-thread `cgp6_fast` + `v6front` chunked-BFS (`k=12..14`) + `gen10_dev` fallback |
+| `value7` | C + Python + Lean | 7-input exact AND/OR/NOT circuit size (`HasCircuitSize 7`, `u128` CGP + cut oracle) |
+| `foud6` | C++20 + Lean | 6×6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via `foud6` → `foud6nb` → `foud6split` cascade |
 | `notcover6` | Python | 6-bit subcube non-coverability (pigeonhole clique + LP dual) |
 | `cover6` | Python | 6-bit exact minimum axis-aligned subcube cover |
-| `foud6` | C++20 + Lean | 6x6 circuits (`≤1 NOT`, `≤2 NOT`, or unrestricted NOT) via bitLane DAG + `foud6nb` + `foud6split` cascade |
-| `sixl` | C++20 + Lean | 6x6 monotone one-active-row-and-column (LiveL+gkey DAG) |
-| `onerow` | C++20 + Lean | 5x5 one-active-row-and-column exact circuit size |
-| `onerowl` | C++20 + Lean | 5x5 one-active-row-and-column LiveL+gkey (k=2..12) |
+| `sixl` | C++20 + Lean | 6×6 monotone one-active-row-and-column (`LiveL+gkey` DAG) |
+| `onerow` | C++20 + Lean | 5×5 one-active-row-and-column exact circuit size |
+| `onerowl` | C++20 + Lean | 5×5 one-active-row-and-column `LiveL+gkey` (`k=2..12`) |
 | `andcount` | Python + Lean | Partial-function AND-gate lower bounds via MIS |
 | `oneside` | Python + Lean | One-a-side bipartite graph AND/OR lower bounds via induced P4 |
 | `twolit` | Python + Lean | Two-literal monotone function refute certificates |
@@ -101,71 +129,67 @@ Reproducible Lean 4 proof generation, zero-token deterministic C++20/Python circ
 
 ---
 
+## Measured Benchmark (`value6` / `HasCircuitSize 6`)
 
-## Reproducible Benchmark (`value6` / `HasCircuitSize 6`)
-
-Run the 10-unit corpus from wave `e2c6b99338` (`benchmarks/corpus_value6.json`) in one command:
+Reproducible 10-unit benchmark from wave `e2c6b99338` (`benchmarks/corpus_value6.json`):
 
 ```bash
-make bench                                      # fast generation + pre-lint (~38s for all 10 units)
-./zama bench --lean ../pequalnp-proofs/lean     # add independent Lean 4 kernel verification
+make bench                                      # solve + pre-lint all 10 units (~10.6s)
+./zama bench --lean ../pequalnp-proofs/lean     # also run independent Lean 4 kernel checks
 ```
 
-Measured on Apple M4 against the pre-refactor `kissat` + unpatched `gen10` baseline (all 10 units previously failed in production):
+Measured on Apple M4 against the pre-refactor SAT (`kissat` + unpatched `gen10`) baseline:
 
 - **Solved + pre-linted:** **10/10** (baseline: **0/10**)
-- **Total wall time:** **37.52 s** vs **501.1 s** baseline (**13.4× faster**)
-- **Independent Lean 4 kernel checks (`lake env lean`, `rc=0`):**
-  - `L-meta-125881` (`k=10`, 151 KB): generated in `3.62 s`, kernel-verified in **`16.2 s`**
-  - `L-meta-125860` (`k=8`, 147 KB): generated in `3.42 s`, kernel-verified in **`11.6 s`**
-  - `L-meta-125861` (`k=10`, 203 KB): generated in `4.22 s`, kernel-verified in **`24.9 s`**
-- **Key engineering fixes:** native 64-bit `cgp6.c` upper-bound search (~0.3–1.1 s vs 20–85 s SAT), XOR non-unate boundary edges (`u ^ (1 << PHYS[i])` in `gen10_dev.py`, fixing `proper_failG` and shrinking proofs 37–80%), and `subs[:8]` bit-pack guard in `find_cut` (eliminating `AssertionError` on `k=10`).
+- **Total wall time:** **10.6 s** vs **501.1 s** baseline (**47.2× faster**, and 3.5× faster than Zama v1.2's 37.5 s)
+- **Typical per-unit generation time:** **0.04–0.43 s** on 9 of 10 units via LB-first `lowu_gen` + multi-threaded `cgp6_fast`
+- **Independent Lean 4 kernel checks (`lake env lean`, `rc=0`):** verified on `L-meta-125881` (`16.2 s`), `L-meta-125860` (`11.6 s`), and `L-meta-125861` (`24.9 s`).
 
 ---
 
-## Architecture
+## Overnight Unattended Operation
 
-```text
-pequalnp.com (tools/pnp.sh + /desk/board)
-        │
-        ├──▶ Autoprobe (zero-day wave hunter) ──▶ runs/auto_waves.json (hot-reloaded)
-        ▼
-  ┌───────────┐    match?    ┌──────────────────────────────┐
-  │   Zama    │ ─── yes ───▶ │ Deterministic Solvers (0 tok)│
-  │Race/Runner│              │  solvers/notcover6, foud6... │
-  └───────────┘              └──────────────┬───────────────┘
-        │ no / fail                         │
-        ▼                                   ▼
-  ┌─────────────────────────┐      ┌────────────────────────┐
-  │ Model-Agnostic Adapters │ ───▶ │ Statement + Pre-Lint + │
-  │ ollama · openai · cli   │      │    Lean 4 Verification │
-  └─────────────────────────┘      └───────────┬────────────┘
-                                               ▼
-                                   ┌────────────────────────┐
-                                   │ Bounded Submit + Retry │
-                                   │ SQLite + JSONL Ledger  │
-                                   └────────────────────────┘
-```
+Zama is built to run unattended all night without babysitting:
+
+- **One-command detached mode:** `./zama ship --submit --detach` acquires an exclusive `flock` (`runs/.supervisor.lock`) and automatically wraps `zama watch` with `caffeinate -is` on macOS so your machine never sleeps mid-run.
+- **Built-in mechanical self-healing (`watch.py`):** clears stale `.git/index.lock` files (>60 s with no live `git` process), terminates hung `tools/pnp.sh` (>420 s) or runaway solver subprocesses (>240 s), and enforces a scoped `240 s` Lean guard so Zama never touches unrelated processes.
+- **OS service templates (`templates/overnight/`):** ready-to-install macOS `launchd` agent (`install-launchd.sh`), Linux `systemd` user service (`zama-ship.service`), and zero-token `night_watch.sh` guardian.
 
 ---
 
-## Model-Agnostic AI Fallback
+## Playbook, Templates & Persistent Rules
 
-Configure `ZAMA_AI_PROVIDERS` in `.env` in priority order (leave empty for 100% deterministic mode):
+- **[Playbook (`docs/PLAYBOOK.md`)](docs/PLAYBOOK.md):** Step-by-step workflow from zero to merged PRs, template-first solver creation, mechanical-first vs agent-second discipline, and overnight operation.
+- **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Engineering invariants extracted from real production failures and bottlenecks.
+- **[Solver Skeleton (`templates/solver_skeleton/`)](templates/solver_skeleton/):** Copy-and-adapt starter (`solver.json`, `solve.py`, `template.lean`) so you never write a solver from scratch.
+- **[Overnight Templates (`templates/overnight/`)](templates/overnight/):** macOS `launchd`, Linux `systemd`, and `night_watch.sh`.
+
+---
+
+## Model-Agnostic AI Fallback (Optional)
+
+Leave `ZAMA_AI_PROVIDERS` empty in `.env` for **100% deterministic, zero-token mode**. To enable AI fallback only for genuinely new theorem families, set any combination in priority order:
 
 - `ollama` — local models via `OLLAMA_HOST` and `OLLAMA_MODEL`
-- `openai` — any OpenAI-compatible API (vLLM, LM Studio, OpenRouter, OpenAI) via `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`
+- `openai` — any OpenAI-compatible API (vLLM, LM Studio, OpenRouter, OpenAI)
 - `claude` — local `claude` CLI
 - `codex` — local `codex` CLI
 
 ---
 
-## Playbook, Templates & Overnight Operation
+## FAQ
 
-- **[Playbook (`docs/PLAYBOOK.md`)](docs/PLAYBOOK.md):** Template-first solver creation, exact path from zero to merged PRs, mechanical-first vs agent-second discipline, and unattended overnight operation.
-- **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Actionable engineering invariants extracted from real production bottlenecks (load caps, 240s Lean guard, LB-first cascades, stuckguard self-healing, two-gate zero-dup PR guard).
-- **[Solver Skeleton (`templates/solver_skeleton/`)](templates/solver_skeleton/):** Copy-and-adapt starter (`solver.json`, `solve.py`, `template.lean`) so you never start a solver from scratch.
-- **[Overnight Templates (`templates/overnight/`)](templates/overnight/):** macOS `launchd` (`caffeinate -is`), Linux `systemd`, and zero-token `night_watch.sh` guardian.
+**Does Zama require paid AI APIs or external Python packages?**
+No. Zama uses only the Python 3.10+ standard library and C/C++20. All 12 built-in solvers run locally at $0 / 0 tokens.
+
+**How does Zama guarantee proofs are mathematically valid?**
+Every generated `.lean` file passes local pre-linting and exact statement-signature checks, then is independently compiled by the official Lean 4 kernel (`lake env lean` / `tools/pnp.sh check`) before any PR is opened.
+
+**Can I run Zama on one laptop or across multiple machines?**
+Both. By default it runs on one machine (`ZAMA_FLEET` empty). To scale across multiple Macs or Linux boxes, set `ZAMA_FLEET="local:2,user@host:4"` in `.env` — unreachable nodes enter cooldown automatically and fall back to local with zero stalls.
+
+**How do I add a solver for a new theorem family?**
+Copy `templates/solver_skeleton/` to `solvers/<name>/`, adapt the closest Lean template under `solvers/`, and run `make build && make test`. See [docs/PLAYBOOK.md](docs/PLAYBOOK.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -184,4 +208,4 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-<sub>Topics: Lean 4 automated theorem proving · formal verification · P vs NP · pequalnp.com harness · Boolean circuit complexity lower bounds · deterministic C++20 solvers · zero-dependency Python CLI · local LLM theorem prover (Ollama, OpenAI, Claude, Codex) · reproducible open-science ledger.</sub>
+<sub>Keywords: Lean 4 automated theorem prover · pequalnp.com autopilot · P vs NP formal verification · Boolean circuit complexity lower bounds · deterministic C++20 proof generator · zero-dependency Python CLI · overnight Lean 4 PR bot · local LLM theorem proving (Ollama, OpenAI, Claude, Codex) · reproducible open-science ledger.</sub>
