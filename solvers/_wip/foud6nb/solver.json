@@ -1,0 +1,19 @@
+{
+  "name": "foud6nb",
+  "family": "L-meta-6x6-not",
+  "description": "6x6 at-most-one-NOT exact value solver: exact notBudget<=1 search with root-splitting (SubRefuteFromNB + RootFreeNB); second pass for foud6 GEN_FAILs",
+  "match_regex": "Six-by-six table \\d+ needs exactly VALUE AND/OR/NOT gates with at most one NOT",
+  "build": [
+    "sh",
+    "-c",
+    "c++ -O3 -std=c++17 -pthread ra/foud6nb.cpp -o ra/foud6nb"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 45,
+  "priority": 86
+}

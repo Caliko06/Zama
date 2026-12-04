@@ -1,0 +1,3 @@
+foud6split (EXPERIMENTAL): Shipping sol/foud6splitgen.py + ra/foud6split.cpp + templates/foud6split_head.lean (uncommitted 2026-12-03 version); owner stopped foud6 HARD units 12-03 for Lean kernel cost.
+Failure: on 9 real rows (L-meta-125240/125241/125244/125246 anynot, 124603/124994/125008/124610 one-NOT, vmax 14) the cascade proves only K=12 and no witness is found: stdout {"ok":false,"err":"no_wit","wit_k":99,"proved_K":12}, no .lean written.
+Not Lean-checked (no .lean produced). Move back to solvers/ (build: c++ -O3 -std=c++17 -pthread ra/foud6split.cpp -o ra/foud6split) once it emits a file; solver.json is kept.

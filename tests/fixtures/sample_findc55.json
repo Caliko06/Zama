@@ -1,0 +1,32 @@
+{
+  "id": "L-meta-139297",
+  "title": "Find a circuit of at most 13 gates for five-by-five table 29080773",
+  "statement": "\u2203 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.FanInTwo C \u2227\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 10 C \u2227\n  C.size \u2264 13 \u2227\n  PEqualNP.Represents.Represents (fun (i : Fin 5) (j : Fin 5) => Nat.testBit 29080773 (5 * i.val + j.val)) C",
+  "file": "lean/PEqualNP/Outside/L_meta_139297.lean",
+  "module": "PEqualNP.Outside.L_meta_139297",
+  "imports": [
+    "PEqualNP.Defs"
+  ],
+  "unlocks": "Checks the stated upper bound for the recorded table.",
+  "context": "Use the exact table and gate count in the recorded statement.",
+  "dead": [],
+  "weight": 40,
+  "parallel": 1,
+  "lane": "main",
+  "depth": 0,
+  "reserved": true,
+  "reserved_until": "2026-12-06T03:43:20.425Z",
+  "reserved_at": "2026-12-04T03:43:20.423Z",
+  "reserved_bound": true,
+  "takes_cuts": false,
+  "sketch": "Verify the recorded table on all inputs using the allowed gates.",
+  "pr_open": 1,
+  "pr_numbers": [
+    169008
+  ],
+  "answer_known": true,
+  "held_now": false,
+  "holders_now": 0,
+  "offerable_now": false,
+  "posted_at": "2026-12-04T03:43:20.423Z"
+}

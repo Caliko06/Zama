@@ -55,7 +55,7 @@ theorem Read.valid {d v : Nat} {bank : List Nat} (r : Read d bank v)
   | mem hv => exact all _ hv
 
 theorem gate_valid (d a b : Nat) (conj : Bool) : Valid d (gateOut d conj a b) := by
-  cases conj <;> simp [Valid, gateOut, Nat.and_assoc, Nat.and_self]
+  cases conj <;> simp [Valid, gateOut, Nat.and_assoc]
 
 theorem not_valid (d a : Nat) : Valid d (inverter d a) := by
   apply Nat.eq_of_testBit_eq

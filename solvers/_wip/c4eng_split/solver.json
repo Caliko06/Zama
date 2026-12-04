@@ -1,0 +1,14 @@
+{
+  "name": "c4eng",
+  "family": "c4-free",
+  "description": "Ten-vertex C4-free fan-in-two AND/OR/NOT circuit lower bound (N <= 19; split kernel checks for N >= 17) via Sol/Live gate-elimination search engine (c4eng.lean)",
+  "match_regex": "Ten-vertex C4-free [0-9 -]+: fan-in-two AND/OR/NOT circuit needs at least \\d+ gates",
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 90,
+  "priority": 65
+}

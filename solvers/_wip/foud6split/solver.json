@@ -1,0 +1,19 @@
+{
+  "name": "foud6split",
+  "family": "L-meta-6x6-not",
+  "description": "EXPERIMENTAL: 6x6 unrestricted-NOT/<=2-NOT/<=1-NOT exact value solver via rootFree_split cascade (multi-lane foud6split + chunked Lean head). Owner stopped foud6 HARD units 2026-12-03 for Lean kernel cost; proofs may be slow or heavy to check.",
+  "match_regex": "Six-by-six table \\d+ needs exactly VALUE AND/OR/NOT gates of fan-in at most two, each reading earlier wires",
+  "build": [
+    "sh",
+    "-c",
+    "c++ -O3 -std=c++17 -pthread ra/foud6split.cpp -o ra/foud6split"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 45,
+  "priority": 88
+}

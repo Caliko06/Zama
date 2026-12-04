@@ -49,3 +49,13 @@ Lessons from running a private pipeline (the same method as Zama) from 2026-11-2
 ## Sizing workers
 
 - On shared containers, size workers to the cgroup (`cpu.max`, `memory.max`), not to `nproc` or `free`. On a 6.8-CPU pod, 10 Lean workers throttled every period and timed out 26 checks per hour; fewer workers shipped more.
+
+## Race tactics (measured 2026-12-03, full day in `docs/SHIPPING_2026-12-03.md`)
+
+- **First PR merges, so drop on any rival PR.** In L-lib the merged PR was the first PR in 354 of 357 units, leased or not; the lease adds points, not merges. Of 698 PRs we sent after a rival's, 12 merged. Check for a rival PR at start, while working and right before the pull, and drop the unit on any hit, however recent.
+- **Race from the public feed, not the board.** Board, `/desk/row`, `/desk/step` and `next` show a unit about 150 s after posting; the public feed lists it 35-55 s after posting, and `/desk/next?gap=N` then leases it with the statement in the answer.
+- **Desk limits are per IP.** Every machine and daemon behind one public IP shares `address_per_minute` and `leases_per_address` (64 live leases). Lease only what a machine can actually check; dead leases block new ones.
+- **Lease only what you can check.** Heavy L-meta proofs routed to a 16 GB machine died on RAM and check-time caps and none became a leased PR. Send each unit to a machine whose Lean memory fits it, or do not lease it.
+- **Copy rival proof shapes, not rival proofs.** A generic lemma plus a small per-unit certificate (`twonot`, `miskill`) and proofs split into many small lemmas beat monolithic `decide` proofs on both size and kernel memory.
+- **Coverage beats hardware.** An idle second machine meant missing templates, not missing CPU: measure time from a new template to a working generator.
+- **Sleep between waves.** `race/autostealth.py` drops to 0% CPU and API once the batch is exhausted and `race/predict_next.py` watches four signals (new core lemmas, staged desk units, stalled twins, parameter frontiers) to wake before the next wave opens.

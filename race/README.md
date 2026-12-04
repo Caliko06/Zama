@@ -7,6 +7,12 @@ Synced 2026-12-03 from `pequalnp-auto/pipeline` (1:1 parity for `fastpr.py`, `ll
 - **`llmprove.py`:** Direct `lean -j 1 -M 4500` with cached canonical `LEAN_PATH` (4.8x faster on Mini, 1.0-1.6 s warm on Air, saves 689 MB/worker); 5 s REST open-PR `rival_pr()` cache (eliminates GraphQL `search` 30/min false `RIVAL`s); unified `403 secondary rate` cooldown handling; removed dead Claude profiles.
 - **`fastpr.py`:** Persistent HTTP/1.1 keep-alive connection, `0.8 s` serialized pull lock, 60 s `403 secondary rate` cooldown, automatic `401` token refresh, `409`/5xx retry.
 
+## 2026-12-03 evening sync
+- **`predict_next.py`:** four-signal next-wave radar (new core Lean lemmas, staged desk units, stalled twin waves, parameter frontiers); marks each predicted wave READY_SOLVER or NEEDS_PRE_SOLVER against `families.py`.
+- **`autostealth.py`:** once the batch is drained (empty inbox, no generators, no PR for 6 min, 8 min grace) it switches the pipeline to stealth: 0% CPU/API until a wave of 8+ units appears.
+- **`families.py`:** Shipping's family registry (40 families) that `fastblast.py` and `predict_next.py` import; `PNP_SOL` points it at the generators directory.
+- **`llmprove.py` / `fastblast.py`:** honour a `SLEEPING` file; the second Mac is `PNP_AIR_HOST` (ssh host or `~/.ssh/config` alias), no hardcoded address.
+
 ## L-lib race lane (llmprove) — what wins and why (measured 2026-12-03)
 
 L-lib is ~90% of merges (205 of 223/h). Rule that decides it: **the merged PR is the first PR** (354/357 units, leased or

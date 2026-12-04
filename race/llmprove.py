@@ -99,7 +99,7 @@ def row(u):
 def header(g):
     return "".join(f"import {i}\n" for i in (g.get("imports") or ["PEqualNP.Defs"]))
 
-AIRH = "angel1@100.123.252.86"
+AIRH = os.environ.get("PNP_AIR_HOST", "air")  # ssh host or ~/.ssh/config alias of the second Mac
 AIRK = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
         "-o", "ControlPath=/tmp/pnp_air_mux_%C", "-o", "ControlPersist=600", "-i", os.path.expanduser("~/.ssh/id_air")]
 AIR_SLOTS = threading.Semaphore(int(os.environ.get("LLM_AIR_SLOTS", "6")))
@@ -361,6 +361,8 @@ def front():
     release any non-L-lib lease immediately."""
     seen_note = set()
     while not os.path.exists(f"{HERE}/STOP"):
+        if os.path.exists(f"{HERE}/SLEEPING"):
+            time.sleep(15); continue
         d = curl(f"next?handle={US}&another=1&kind=prove&level=warmup&model=claude-opus-5-5")
         g = d.get("gap") or {}
         if isinstance(d.get("lease"), dict) and g.get("id"):
@@ -388,6 +390,8 @@ def leasewatch():
     15-90 s before opening a PR and first PR wins (354/357), sniping unleased via fastpr beats them by 30-80 s."""
     seen_ls = set()
     while not os.path.exists(f"{HERE}/STOP"):
+        if os.path.exists(f"{HERE}/SLEEPING"):
+            time.sleep(15); continue
         try:
             ls = curl("leases")
             if ls.get("reason") == "address_per_minute":
@@ -422,6 +426,8 @@ threading.Thread(target=leasewatch, daemon=True).start()
 
 last_board = 0.0; log("START", f"workers=24", f"air=6", f"model={MODEL}", f"rounds={ROUNDS}")
 while not os.path.exists(f"{HERE}/STOP"):
+    if os.path.exists(f"{HERE}/SLEEPING"):
+        time.sleep(15); continue
     if time.time() - last_board > 12:   # board fallback without burning /desk/next budget (unleased wins 354/357)
         last_board = time.time()
         for u, off in backlog():

@@ -1,0 +1,28 @@
+{
+ "id": "L-meta-132541",
+ "title": "Six-input truth table 18393521401614222018 has an AND/OR/NOT circuit with at most 11 gates",
+ "statement": "PEqualNP.MetaComplexity.HasCircuitSize 6 (fun x : Fin 6 → Bool => (18393521401614222018 : ℕ).testBit (PEqualNP.MetaComplexity.tableIndex x)) 11",
+ "file": "lean/PEqualNP/Outside/L_meta_132541.lean",
+ "module": "PEqualNP.Outside.L_meta_132541",
+ "imports": [
+  "PEqualNP.Defs",
+  "PEqualNP.Library.Helpers.ReplayCol"
+ ],
+ "unlocks": "Certify a concrete upper bound for one six-input truth table.",
+ "dead": [],
+ "weight": 60,
+ "parallel": 1,
+ "lane": "main",
+ "depth": 0,
+ "takes_cuts": false,
+ "faithful_by_template": {
+  "template": "t28-residual23-witness6-upper",
+  "hash": "d99e2b36fc76a26a9ff1a53f747d0f1979bf56ae6e561458f81756acf360fc18"
+ },
+ "sketch": "Size small. Inputs 0 through 5. Append one gate per instruction in this order. AND(0,5), OR(1,2), OR(4,6), NOT(6), AND(3,8), AND(2,9), NOT(7), AND(1,11), AND(0,12), OR(10,14), OR(13,15). Read output 16. Take this circuit as the witness for the upper bound. Apply PEqualNP.Library.Helpers.ReplayCol.hasCircuitSize_of_colReplay with by decide +kernel to check fan-in, gate count and all 64 inputs.",
+ "pr_open": 0,
+ "pr_numbers": [],
+ "level": "warmup",
+ "posted_at": "2026-12-03T03:10:00.223Z",
+ "kind": "prove"
+}

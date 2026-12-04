@@ -37,6 +37,10 @@ Every solver lives in `solvers/<name>/` and follows one contract: `python3 solve
 | `andcount` | 3 / 3 | 1 / 1 | | 0 | |
 | `hull` | 0 / 78 | | | 0 | |
 | `oneside` | | | | | |
+| `findc55` | 1 / 0 | 0.6 | | 0 | 3 |
+| `findc6` | 1 / 0 | 0.3 | | 0 | 4 |
+| `six6ub` | 1 / 0 | 0.02 | | 0 | 11 |
+| `refutec6` | 2 / 0 (rows derived from a real table) | 0.04-0.4 | | 0 | 16-18 |
 
 `value6` also has a reproducible benchmark: `make bench` solves 10 fixed units in 12.0 s against 501.1 s (0 of 10) for the SAT baseline.
 
@@ -184,3 +188,22 @@ When the desk splits a hard value unit, it posts the two halves as separate unit
 ## Adding a solver
 
 `./zama inspect <unit>` fetches the row and up to two public proofs for the wave. `./zama new-solver <name> --row <row.json>` scaffolds the plugin. `./zama test-solver <name> --row <fixture>` runs the full gate: match, generate, prelint, statement and import check, Lean. Most solvers here started from the shape of a public merged proof (cited above); credit the source in the docstring.
+
+## Ported 2026-12-04 from Shipping's 2026-12-03 work
+
+Isolated Lean numbers were measured with direct `lean -j 1 -M 6000` on a 16 GB MacBook Air (peak 2.4-3.6 GB). The full day is in `docs/SHIPPING_2026-12-03.md`.
+
+### `findc55`: "Find a circuit of at most N gates for five-by-five table T" (wave b2e74468a5)
+Fast path `vendor/ra/cgp_one` (multi-threaded 25-bit CGP); exact path `vendor/sat25.py`, a pure-segment Kissat portfolio (row segment, column segment, mixed segment, all splits in parallel). Every witness is re-checked on all 25 points before Lean. Fixture L-meta-139297 (N=13): generated in 0.6 s, Lean RC=0 in 3 s.
+
+### `findc6`: "Find a circuit of at most N gates for six-input table T" (wave ff3125fd8c)
+Fast path `vendor/ra/cgp6_fast`; exact path `vendor/optgen_sat.py` (Kissat exact synthesis). Emits the `ReplayCol` proof form when the row imports it, because Zama's statement gate rejects a proof body that mentions `FanInTwo`. Fixture L-meta-132541 (older "has an AND/OR/NOT circuit" title, same statement): 0.3 s, Lean RC=0 in 4 s.
+
+### `six6ub`: six-input upper bounds (wave 02a49509f4)
+Same titles as `sixub`, but `sixub`'s proof fails the statement gate (`FanInTwo` in the body); `six6ub` emits `hasCircuitSize_of_colReplay` and runs first (priority 10). Fixture L-meta-132541: 0.02 s, Lean RC=0 in 11 s.
+
+### `refutec6`: six-input refutations and lower bounds
+Covers `¬ HasCircuitSize 6 ... N` and the prove-form twin `∀ t, HasCircuitSize 6 ... t → V ≤ t`. Fast path `ra/lowu_gen` with a Markov 1/2 chain (0.03 s); exact path `ra/v6front`, a chunked-BFS exact-front certifier (0.15-0.8 s) for k=12..15 and monotone tables. No real refute row was on disk, so both forms were checked on rows built from the real table of L-meta-126643: Lean RC=0 in 16 s and 18 s, about 255 KB each. No fixture is committed until a real row exists.
+
+### Not verified: `solvers/_wip/`
+`c4eng_split` (N>=17 split: Lean aborted at 6.0-6.7 GB on N=18 and N=19), `misrup_v2` (Lean `rewrite` failure on two rows outside its normal domain), `foud6split`, `foud6nb`, `foud6_anynot_split` (prove K=12-13 on value-14/15 rows, find no witness), `mod4hull` (no real row). Each folder's README has the exact failure. Nothing in `_wip/` is loaded by the registry.

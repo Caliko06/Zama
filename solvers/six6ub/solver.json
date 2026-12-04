@@ -1,0 +1,10 @@
+{
+  "name": "six6ub",
+  "family": "six6ub",
+  "description": "Six-input truth table T has an AND/OR/NOT circuit with at most K gates: row-sketch witness or cgp6_fast, ReplayCol + decide +kernel proof",
+  "match_regex": "^Six-input truth table \\d+ has an AND/OR/NOT circuit with at most \\d+ gates$",
+  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+  "build": ["sh", "-c", "clang++ -O3 -std=c++17 -pthread vendor/ra/cgp6_fast.cpp -o vendor/ra/cgp6_fast"],
+  "priority": 10,
+  "timeout_s": 40
+}

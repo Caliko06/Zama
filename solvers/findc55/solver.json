@@ -1,0 +1,10 @@
+{
+  "name": "findc55",
+  "family": "findc55",
+  "description": "Find a circuit of at most N gates for five-by-five table T: cgp_one CGP, then Kissat pure-segment portfolio",
+  "match_regex": "^Find a circuit of at most \\d+ gates for five-by-five table \\d+$",
+  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+  "build": ["sh", "-c", "clang++ -O3 -std=c++17 -pthread vendor/ra/cgp_one.cpp -o vendor/ra/cgp_one"],
+  "priority": 25,
+  "timeout_s": 60
+}

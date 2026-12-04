@@ -1,0 +1,35 @@
+{
+  "dead": [],
+  "depth": 0,
+  "faithful_by_template": {
+    "hash": "9b0a2acbb9b57c72f25c9c6451151fb9dfcb5584568caef07d14826b2afd4627",
+    "template": "neq-c4free-10v-fanin2"
+  },
+  "file": "lean/PEqualNP/Outside/L_meta_136808.lean",
+  "held": 0,
+  "held_now": false,
+  "holders": [],
+  "holders_now": 0,
+  "id": "L-meta-136808",
+  "imports": [
+    "PEqualNP.Defs",
+    "PEqualNP.Defs.MetaComplexity"
+  ],
+  "kind": "prove",
+  "lane": "main",
+  "level": "solid",
+  "module": "PEqualNP.Outside.L_meta_136808",
+  "offerable": true,
+  "offerable_now": false,
+  "parallel": 1,
+  "points": 3844,
+  "posted_at": "2026-12-03T20:42:37.330Z",
+  "pr_numbers": [],
+  "pr_open": 0,
+  "sketch": "Upper bound: a monotone AND/OR star cover over a minimum vertex cover uses exactly 18 fan-in-two gates on this C4-free minimum-degree-two graph. Lower side: prove at least 18 AND/OR/NOT fan-in-two gates by gate elimination or restriction case analysis (graph has short cycle or hub distance under seven, outside forest and girth-seven bounds). Twin side: exhibit an AND/OR/NOT fan-in-two circuit with fewer than 18 gates and verify on all 1024 inputs by decide. Truth unknown.",
+  "statement": "\u2200 t : \u2115, PEqualNP.MetaComplexity.HasCircuitSize 10 (fun x : Fin 10 \u2192 Bool => (x 0 && x 3) || (x 0 && x 4) || (x 1 && x 3) || (x 1 && x 6) || (x 2 && x 4) || (x 2 && x 5) || (x 3 && x 8) || (x 4 && x 7) || (x 5 && x 8) || (x 5 && x 9) || (x 6 && x 7) || (x 6 && x 9) || (x 7 && x 9) || (x 8 && x 9)) t \u2192 18 \u2264 t",
+  "takes_cuts": false,
+  "title": "Ten-vertex C4-free 0-3 0-4 1-3 1-6 2-4 2-5 3-8 4-7 5-8 5-9 6-7 6-9 7-9 8-9: fan-in-two AND/OR/NOT circuit needs at least 18 gates",
+  "unlocks": "Tests whether NOT gates or nonlinear sharing can reduce fan-in-two circuit size below the monotone vertex-cover star bound on C4-free cyclic graphs.",
+  "weight": 40
+}

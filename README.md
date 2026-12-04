@@ -169,6 +169,7 @@ Zama is built to run unattended all night without babysitting:
 - **[Best Practices (`docs/BEST_PRACTICES.md`)](docs/BEST_PRACTICES.md):** Field-tested lessons from shipping hundreds of PRs (differential rival-PR extraction, generate-before-lease, macOS E-core/QoS pitfall, second-pass escalation, launchd process-group safety).
 - **[Solvers (`docs/SOLVERS.md`)](docs/SOLVERS.md):** What each solver proves, its method and Lean template, and measured generation and Lean check times.
 - **[Field Notes (`docs/FIELD_NOTES.md`)](docs/FIELD_NOTES.md):** Measured lessons from a week of racing: leases vs merge speed, twin units, when the race happens, Lean kernel memory per search node, the 6x6 frontier and dead ends.
+- **[Shipping log 2026-12-03 (`docs/SHIPPING_2026-12-03.md`)](docs/SHIPPING_2026-12-03.md):** One full race day: 1,880 PRs and what merged, milestones per solver, what worked, what failed and why, and what was open at shutdown.
 - **[Persistent Rules (`docs/RULES.md`)](docs/RULES.md):** Engineering invariants extracted from real production failures and bottlenecks.
 - **[All 14 Lean 4 Proof Templates (`templates/lean/`)](templates/lean/INDEX.md):** Complete dump of verified Lean 4 proof engines (`lowu_engine`, `v6front_head`, `foud6*`, `six1not*`, `six_livel`, `one_livel`, `onerow_live`, `oneside_p4`, `andcount`).
 - **[Reference C++ Engines (`templates/engines/`)](templates/engines/INDEX.md):** Additional standalone C++17 searchers (`cgp6_1not`, `ge_nopt`, `minc6`, `minc6p`, `minc6p2`).

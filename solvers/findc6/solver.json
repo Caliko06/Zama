@@ -1,0 +1,10 @@
+{
+  "name": "findc6",
+  "family": "findc6",
+  "description": "Find a circuit of at most N gates for six-input table T (HasCircuitSize 6): cgp6_fast then Kissat exact synthesis",
+  "match_regex": "^(?:Find a circuit of at most \\d+ gates for six-input table \\d+|Six-input truth table \\d+ has an AND/OR/NOT circuit with at most \\d+ gates)$",
+  "command": ["python3", "solve.py", "{row}", "{out_dir}"],
+  "build": ["sh", "-c", "clang++ -O3 -std=c++17 -pthread vendor/ra/cgp6_fast.cpp -o vendor/ra/cgp6_fast"],
+  "priority": 25,
+  "timeout_s": 40
+}

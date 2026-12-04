@@ -1,0 +1,19 @@
+{
+  "name": "refutec6",
+  "family": "six-input-refute-lb",
+  "description": "Six-input HasCircuitSize refute (not HasCircuitSize 6 T N) and prove-form lower bounds (forall t, HasCircuitSize 6 T t -> V <= t) via lowu_gen+Markov chain, falling back to v6front ExactFront certificate. Serves refutec6 and child6lb waves.",
+  "match_regex": "^(?:(?:It is false that:\\s*|False:\\s*)?Find a circuit of at most \\d+ gates for six-input table \\d+|Six-input (?:truth )?table \\d+ (?:has no|needs more than|needs at least|requires at least|needs|requires) (?:\\d+|[a-z]+) (?:AND/OR/NOT )?(?:circuit |gates)|Prove a \\d+-gate lower bound for six-input table \\d+)",
+  "build": [
+    "sh",
+    "-c",
+    "cc -O3 ra/lowu_gen.c -o ra/lowu_gen && c++ -O3 -std=c++17 -pthread ra/cgp6_fast.cpp -o ra/cgp6_fast && c++ -O3 -std=c++17 ra/v6front.cpp -o ra/v6front"
+  ],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 30,
+  "priority": 25
+}

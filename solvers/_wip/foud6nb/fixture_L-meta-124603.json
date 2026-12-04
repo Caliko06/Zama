@@ -1,0 +1,13 @@
+{
+  "held": 0,
+  "holders": [],
+  "id": "L-meta-124603",
+  "kind": "value",
+  "level": "hard",
+  "offerable": true,
+  "parallel": 1,
+  "points": 100,
+  "posted_at": "2026-12-01T19:34:39.366Z",
+  "title": "Six-by-six table 179383364 needs exactly VALUE AND/OR/NOT gates with at most one NOT and at most two earlier wires per gate on one active row and column",
+  "value_max": 14
+}

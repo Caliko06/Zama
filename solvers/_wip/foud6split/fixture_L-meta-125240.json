@@ -1,0 +1,23 @@
+{
+  "frees_at": "2026-12-03T04:15:58.110Z",
+  "frees_from": "2026-12-03T00:03:02.789Z",
+  "frozen_points": 151,
+  "held": 1,
+  "holders": [
+    {
+      "expires_at": "2026-12-03T04:15:58.110Z",
+      "handle": "Frank-7L",
+      "since": "2026-12-03T00:03:02.789Z"
+    }
+  ],
+  "id": "L-meta-125240",
+  "kind": "value",
+  "level": "hard",
+  "offerable": false,
+  "parallel": 1,
+  "points": 200,
+  "posted_at": "2026-12-02T03:08:44.044Z",
+  "reason": "at_cap",
+  "title": "Six-by-six table 120507964 needs exactly VALUE AND/OR/NOT gates of fan-in at most two, each reading earlier wires, on one active row and column",
+  "value_max": 14
+}
