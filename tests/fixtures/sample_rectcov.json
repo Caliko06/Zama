@@ -1,0 +1,10 @@
+{
+ "id": "L-fixture-rectcov",
+ "module": "PEqualNP.Outside.L_fixture_rectcov",
+ "file": "lean/PEqualNP/Outside/L_fixture_rectcov.lean",
+ "imports": [
+  "PEqualNP.Defs"
+ ],
+ "statement": "∃ L : List (Finset (Fin 7) × Finset (Fin 7)), L.length ≤ 7 ∧ (∀ r ∈ L, ∀ i ∈ r.1, ∀ j ∈ r.2, ((([11, 22, 44, 88, 49, 98, 69] : List ℕ).getD i.val 0).testBit j.val = false)) ∧ ∀ (i : Fin 7) (j : Fin 7), (([11, 22, 44, 88, 49, 98, 69] : List ℕ).getD i.val 0).testBit j.val = false → ∃ r ∈ L, i ∈ r.1 ∧ j ∈ r.2",
+ "title": "Rectangles: the 0-entries of a 7 by 7 0/1 matrix (rows in the sentence) are covered by at most 7 all-0 rectangles"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "rectcov",
+  "family": "L-meta-Rectangles",
+  "description": "Exact minimum all-0 rectangle (biclique) cover of the 0-entries of a small 0/1 matrix",
+  "match_regex": "Rectangles: the 0-entries of a \\d+ by \\d+ 0/1 matrix \\(rows in the sentence\\) are covered by at most \\d+ all-0 rectangles",
+  "build": [],
+  "command": [
+    "python3",
+    "solve.py",
+    "{row}",
+    "{out_dir}"
+  ],
+  "timeout_s": 300,
+  "priority": 15
+}
