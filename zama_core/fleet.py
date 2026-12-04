@@ -6,7 +6,10 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import shlex
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,6 +161,337 @@ def probe_node(node: FleetNode, timeout_s: int = 6) -> tuple[bool, str]:
         return False, (proc.stderr.strip() or f"rc={proc.returncode}")[:100]
     except Exception as exc:
         return False, str(exc)[:100]
+
+
+_REMOTE_LEAN_ENV_LOCK = threading.Lock()
+_REMOTE_LEAN_ENV_CACHE: dict[tuple[str, str], tuple[str, str]] = {}
+
+
+def _resolve_remote_lean_script(lean_dir_expr: str) -> str:
+    """Build remote shell script to resolve (lean_bin, LEAN_PATH) cleanly even if lake env fails on symlinks."""
+    return (
+        'export PATH="$HOME/bin:$HOME/.local/bin:$HOME/.elan/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"; '
+        f'cd {lean_dir_expr} || exit 1; '
+        'if out=$(lake env sh -c \'printf "%s\\n%s\\n" "$(command -v lean)" "$LEAN_PATH"\' 2>/dev/null); then '
+        '  lb=$(printf "%s\\n" "$out" | sed -n "1p"); lp=$(printf "%s\\n" "$out" | sed -n "2p"); '
+        '  if [ -n "$lb" ] && [ -n "$lp" ]; then printf "%s\\n%s\\n" "$lb" "$lp"; exit 0; fi; '
+        'fi; '
+        'python3 - <<\'PY\'\n'
+        'import os, shutil, subprocess, sys\n'
+        'lb = ""\n'
+        'p = subprocess.run(["elan", "which", "lean"], capture_output=True, text=True)\n'
+        'if p.returncode == 0 and p.stdout.strip() and os.path.isfile(p.stdout.strip()):\n'
+        '    lb = p.stdout.strip()\n'
+        'if not lb or not os.path.isfile(lb):\n'
+        '    lb = shutil.which("lean") or ""\n'
+        'if not lb or not os.path.isfile(lb):\n'
+        '    sys.exit(1)\n'
+        'parts = []\n'
+        'bl = os.path.realpath(".lake/build/lib/lean")\n'
+        'if os.path.isdir(bl):\n'
+        '    parts.append(bl)\n'
+        'pr = os.path.realpath(".lake/packages")\n'
+        'if os.path.isdir(pr):\n'
+        '    for pkg in sorted(os.listdir(pr)):\n'
+        '        pl = os.path.join(pr, pkg, ".lake/build/lib/lean")\n'
+        '        if os.path.isdir(pl):\n'
+        '            parts.append(pl)\n'
+        'tc = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(lb))), "lib", "lean")\n'
+        'if os.path.isdir(tc):\n'
+        '    parts.append(tc)\n'
+        'if not parts:\n'
+        '    sys.exit(1)\n'
+        'print(lb)\n'
+        'print(":".join(dict.fromkeys(parts)))\n'
+        'PY'
+    )
+
+
+def resolve_remote_lean_env(
+    node: FleetNode,
+    remote_repo: str,
+    timeout_s: int = 25,
+) -> tuple[str, str] | None:
+    """Resolve and cache remote (lean_bin, LEAN_PATH) over muxed SSH."""
+    if node.is_local or not remote_repo:
+        return None
+    clean_repo = remote_repo.rstrip("/")
+    key = (node.target, clean_repo)
+    with _REMOTE_LEAN_ENV_LOCK:
+        if key in _REMOTE_LEAN_ENV_CACHE:
+            return _REMOTE_LEAN_ENV_CACHE[key]
+    if clean_repo == "~":
+        lean_dir_expr = '"$HOME/lean"'
+    elif clean_repo.startswith("~/"):
+        lean_dir_expr = f'"$HOME/"{shlex.quote(clean_repo[2:] + "/lean")}'
+    else:
+        lean_dir_expr = shlex.quote(f"{clean_repo}/lean")
+    cmd = _resolve_remote_lean_script(lean_dir_expr)
+    try:
+        proc = subprocess.run(
+            [*node.ssh_args(), cmd],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        if proc.returncode == 0 and len(lines) >= 2 and lines[0].startswith("/"):
+            val = (lines[0], lines[1])
+            with _REMOTE_LEAN_ENV_LOCK:
+                _REMOTE_LEAN_ENV_CACHE[key] = val
+            return val
+    except Exception:
+        pass
+    return None
+
+
+def probe_remote_lean(node: FleetNode, remote_repo: str, timeout_s: int = 20) -> tuple[bool, str]:
+    """Probe remote Lean toolchain + LEAN_PATH readiness for a FleetNode."""
+    if node.is_local:
+        return False, "local node"
+    res = resolve_remote_lean_env(node, remote_repo, timeout_s=timeout_s)
+    if res is None:
+        return False, f"remote lean env failed ({remote_repo}/lean)"
+    lean_bin, lp = res
+    return True, f"lean={lean_bin} ({len(lp.split(':'))} paths)"
+
+
+_REMOTE_CHECK_LEAN_PY = (
+    "import fcntl, hashlib, os, pathlib, re, signal, subprocess, sys, tempfile, time\n"
+    "proof, lean_dir_raw, lean_bin, mem_mb, helper_to_s, lean_to_s, run_tag = sys.argv[1:8]\n"
+    "helper_to, lean_to = float(helper_to_s), float(lean_to_s)\n"
+    "lean_dir = pathlib.Path(os.path.expanduser(lean_dir_raw)).resolve()\n"
+    "prebuilt_root = lean_dir / '.lake' / 'build' / 'lib' / 'lean'\n"
+    "digest = hashlib.sha1(str(lean_dir).encode('utf-8')).hexdigest()[:12]\n"
+    "overlay_root = pathlib.Path(tempfile.gettempdir()) / f'zama_oleans_{digest}'\n"
+    "run_env = dict(os.environ)\n"
+    "existing_lp = [p for p in run_env.get('LEAN_PATH', '').split(':') if p]\n"
+    "run_env['LEAN_PATH'] = ':'.join(dict.fromkeys([str(overlay_root), *existing_lp]))\n"
+    "imp_re = re.compile(r'^\\s*import\\s+(PEqualNP\\.[A-Za-z0-9_.]+)', re.M)\n"
+    "def safe_mt(p):\n"
+    "  try:\n"
+    "    return p.stat().st_mtime if p.is_file() else None\n"
+    "  except OSError:\n"
+    "    return None\n"
+    "def run_killed(cmd, timeout_val):\n"
+    "  p = subprocess.Popen(cmd, cwd=str(lean_dir), env=run_env, start_new_session=True)\n"
+    "  try:\n"
+    "    return p.wait(timeout=max(1.0, timeout_val))\n"
+    "  except subprocess.TimeoutExpired:\n"
+    "    try: os.killpg(p.pid, signal.SIGKILL)\n"
+    "    except OSError: pass\n"
+    "    try: p.wait(timeout=5)\n"
+    "    except Exception: pass\n"
+    "    return 124\n"
+    "try:\n"
+    "  overlay_root.mkdir(parents=True, exist_ok=True)\n"
+    "  lfh = open(overlay_root / '.build.lock', 'a+', encoding='utf-8')\n"
+    "except OSError as exc:\n"
+    "  sys.stderr.write(f'remote olean overlay error: {exc}\\n')\n"
+    "  sys.exit(1)\n"
+    "try:\n"
+    "  fcntl.flock(lfh.fileno(), fcntl.LOCK_EX)\n"
+    "  memo, visiting, order = {}, set(), []\n"
+    "  def visit(mod):\n"
+    "    if mod in memo: return memo[mod]\n"
+    "    if mod in visiting or mod.startswith('PEqualNP.Outside.'): return False, 0.0\n"
+    "    visiting.add(mod)\n"
+    "    rel = pathlib.Path(*mod.split('.'))\n"
+    "    sr = lean_dir / rel.with_suffix('.lean')\n"
+    "    ol_ov = overlay_root / rel.with_suffix('.olean')\n"
+    "    ol_pb = prebuilt_root / rel.with_suffix('.olean')\n"
+    "    ov_mt = safe_mt(ol_ov)\n"
+    "    pb_mt = safe_mt(ol_pb)\n"
+    "    if ov_mt is not None and pb_mt is not None and pb_mt > ov_mt:\n"
+    "      try: ol_ov.unlink()\n"
+    "      except OSError: pass\n"
+    "      ov_mt = None\n"
+    "    active_mt = ov_mt if ov_mt is not None else pb_mt\n"
+    "    if not sr.is_file():\n"
+    "      visiting.remove(mod)\n"
+    "      memo[mod] = (False, active_mt or 0.0)\n"
+    "      return memo[mod]\n"
+    "    try:\n"
+    "      sr_mt = sr.stat().st_mtime\n"
+    "      sr_txt = sr.read_text('utf-8', 'replace')\n"
+    "    except OSError:\n"
+    "      visiting.remove(mod)\n"
+    "      memo[mod] = (False, active_mt or 0.0)\n"
+    "      return memo[mod]\n"
+    "    dep_stale, max_dep = False, 0.0\n"
+    "    for dep in imp_re.findall(sr_txt):\n"
+    "      dc, dm = visit(dep)\n"
+    "      if dc: dep_stale = True\n"
+    "      if dm > max_dep: max_dep = dm\n"
+    "    visiting.remove(mod)\n"
+    "    req_mt = max(sr_mt, max_dep)\n"
+    "    if ov_mt is not None and (dep_stale or ov_mt < req_mt):\n"
+    "      if pb_mt is not None and not dep_stale and pb_mt >= req_mt:\n"
+    "        try: ol_ov.unlink()\n"
+    "        except OSError: pass\n"
+    "        ov_mt = None\n"
+    "        active_mt = pb_mt\n"
+    "    if active_mt is not None and not dep_stale and active_mt >= req_mt:\n"
+    "      memo[mod] = (False, active_mt)\n"
+    "      return memo[mod]\n"
+    "    order.append((sr, ol_ov))\n"
+    "    memo[mod] = (True, max(req_mt, time.time()))\n"
+    "    return memo[mod]\n"
+    "  for m in imp_re.findall(pathlib.Path(proof).read_text('utf-8', 'replace')):\n"
+    "    visit(m)\n"
+    "  deadline = time.monotonic() + helper_to\n"
+    "  for sr, ol in order:\n"
+    "    rem = deadline - time.monotonic()\n"
+    "    if rem <= 0:\n"
+    "      sys.stderr.write(f'remote helper olean timeout: {sr.name}\\n')\n"
+    "      sys.exit(124)\n"
+    "    ol.parent.mkdir(parents=True, exist_ok=True)\n"
+    "    tmp_ol = ol.with_name(f'.{ol.stem}.{run_tag}.tmp.olean')\n"
+    "    try:\n"
+    "      rc = run_killed([lean_bin, '-j', '1', '-M', mem_mb, '-R', str(lean_dir), '-o', str(tmp_ol), str(sr)], rem)\n"
+    "      if rc != 0:\n"
+    "        if rc == 124: sys.stderr.write(f'remote helper olean timeout: {sr.name}\\n')\n"
+    "        sys.exit(rc)\n"
+    "      os.replace(tmp_ol, ol)\n"
+    "    finally:\n"
+    "      try:\n"
+    "        if tmp_ol.exists(): tmp_ol.unlink()\n"
+    "      except OSError: pass\n"
+    "finally:\n"
+    "  try: fcntl.flock(lfh.fileno(), fcntl.LOCK_UN)\n"
+    "  except OSError: pass\n"
+    "  lfh.close()\n"
+    "rc = run_killed([lean_bin, '-j', '1', '-M', mem_mb, proof], lean_to)\n"
+    "if rc == 124: sys.stderr.write(f'remote lean timeout after {int(lean_to)}s\\n')\n"
+    "sys.exit(rc)\n"
+)
+
+
+def check_remote_lean(
+    node: FleetNode,
+    remote_repo: str,
+    lean_file: Path,
+    *,
+    mem_mb: int = 8000,
+    timeout_s: int = 300,
+) -> CommandResult:
+    """Stream lean_file to remote FleetNode and run isolated overlay build + direct `lean -j 1 -M <mem_mb>`."""
+    t0 = time.monotonic()
+    if node.is_local:
+        return CommandResult(1, "", "check_remote_lean requires a non-local FleetNode", 0.0)
+    if not lean_file.is_file():
+        return CommandResult(1, "", f"missing file: {lean_file}", 0.0)
+    env_pair = resolve_remote_lean_env(node, remote_repo, timeout_s=25)
+    if env_pair is None:
+        return CommandResult(1, "", f"remote lean env failed for {node.target}:{remote_repo}", time.monotonic() - t0)
+    lean_bin, lp = env_pair
+    clean_repo = remote_repo.rstrip("/")
+    remote_lean_dir = "~/lean" if clean_repo == "~" else f"{clean_repo}/lean"
+    stem = re.sub(r"[^A-Za-z0-9_.-]", "_", lean_file.stem)[:40] or "proof"
+    run_tag = f"zama_chk_{stem}_{os.getpid()}_{secrets.token_hex(6)}"
+    helper_to = min(180, max(10, int(timeout_s)))
+    lean_to = max(1, int(timeout_s))
+    check_b64 = base64.b64encode(_REMOTE_CHECK_LEAN_PY.encode("utf-8")).decode("ascii")
+    remote_cmd = (
+        'd=$(mktemp -d /tmp/zama_chk_XXXXXX) || exit 1; '
+        f'f="$d/{run_tag}.lean"; '
+        'cat > "$f"; '
+        f'LEAN_PATH={shlex.quote(lp)} python3 -c "import base64; exec(base64.b64decode(\'{check_b64}\'))" '
+        f'"$f" {shlex.quote(remote_lean_dir)} {shlex.quote(lean_bin)} {int(mem_mb)} {helper_to} {lean_to} {shlex.quote(run_tag)}; '
+        'rc=$?; rm -rf "$d"; exit $rc'
+    )
+    try:
+        src = lean_file.read_text(encoding="utf-8")
+        proc = subprocess.run(
+            [*node.ssh_args(), remote_cmd],
+            input=src,
+            capture_output=True,
+            text=True,
+            timeout=lean_to + helper_to + 15,
+        )
+        if proc.returncode == 124 and "timeout" not in (proc.stderr or "").lower():
+            return CommandResult(124, proc.stdout, f"remote lean timeout after {lean_to}s ({node.name})", time.monotonic() - t0)
+        return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+    except subprocess.TimeoutExpired:
+        try:
+            subprocess.run(
+                [*node.ssh_args(), f"pkill -KILL -f {shlex.quote(run_tag)} >/dev/null 2>&1 || true"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+        except Exception:
+            pass
+        return CommandResult(124, "", f"remote lean timeout after {timeout_s}s ({node.name})", time.monotonic() - t0)
+    except Exception as exc:
+        return CommandResult(1, "", f"remote lean error ({node.name}): {exc}", time.monotonic() - t0)
+
+
+_REMOTE_EXEC_PY = (
+    "import base64, os, signal, subprocess, sys\n"
+    "cmd_b64, to_s, run_tag = sys.argv[1:4]\n"
+    "cmd = base64.b64decode(cmd_b64).decode('utf-8')\n"
+    "env = dict(os.environ)\n"
+    "home = env.get('HOME') or os.path.expanduser('~')\n"
+    "extra = f'{home}/bin:{home}/.local/bin:{home}/.elan/bin:/opt/homebrew/bin:/usr/local/bin'\n"
+    "env['PATH'] = extra + (':' + env['PATH'] if env.get('PATH') else '')\n"
+    "env['ZAMA_RUN_TAG'] = run_tag\n"
+    "p = subprocess.Popen(['sh', '-c', cmd], env=env, start_new_session=True)\n"
+    "try:\n"
+    "  sys.exit(p.wait(timeout=max(1.0, float(to_s))))\n"
+    "except subprocess.TimeoutExpired:\n"
+    "  try: os.killpg(p.pid, signal.SIGKILL)\n"
+    "  except OSError: pass\n"
+    "  try: p.wait(timeout=5)\n"
+    "  except Exception: pass\n"
+    "  sys.stderr.write(f'remote exec timeout after {to_s}s\\n')\n"
+    "  sys.exit(124)\n"
+)
+
+
+def run_remote_cmd(
+    node: FleetNode,
+    command: str,
+    *,
+    timeout_s: int = 300,
+    stdin_text: str | None = None,
+) -> CommandResult:
+    """Execute a shell command on a remote FleetNode with user PATH and clean process-group timeout."""
+    t0 = time.monotonic()
+    if node.is_local:
+        return CommandResult(1, "", "run_remote_cmd requires a non-local FleetNode", 0.0)
+    run_tag = f"zama_exec_{os.getpid()}_{secrets.token_hex(6)}"
+    exec_b64 = base64.b64encode(_REMOTE_EXEC_PY.encode("utf-8")).decode("ascii")
+    cmd_b64 = base64.b64encode(command.encode("utf-8")).decode("ascii")
+    remote_to = max(1, int(timeout_s))
+    remote_cmd = (
+        f'python3 -c "import base64; exec(base64.b64decode(\'{exec_b64}\'))" '
+        f'{shlex.quote(cmd_b64)} {remote_to} {shlex.quote(run_tag)}'
+    )
+    try:
+        proc = subprocess.run(
+            [*node.ssh_args(), remote_cmd],
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            timeout=remote_to + 15,
+        )
+        if proc.returncode == 124 and "timeout" not in (proc.stderr or "").lower():
+            return CommandResult(124, proc.stdout, f"remote exec timeout after {remote_to}s ({node.name})", time.monotonic() - t0)
+        return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+    except subprocess.TimeoutExpired:
+        try:
+            subprocess.run(
+                [*node.ssh_args(), f"pkill -KILL -f {shlex.quote(run_tag)} >/dev/null 2>&1 || true"],
+                capture_output=True,
+                text=True,
+                timeout=6,
+            )
+        except Exception:
+            pass
+        return CommandResult(124, "", f"remote exec timeout after {timeout_s}s ({node.name})", time.monotonic() - t0)
+    except Exception as exc:
+        return CommandResult(1, "", f"remote exec error ({node.name}): {exc}", time.monotonic() - t0)
 
 
 _REMOTE_SOLVE_PY = (

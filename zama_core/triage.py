@@ -97,6 +97,8 @@ def run_triage_once(
     board_source: str | None = None,
     upstream_repo: str = DEFAULT_UPSTREAM_GH,
     fetch_templates: bool = True,
+    heavy: bool = False,
+    min_points: int | None = None,
 ) -> dict[str, Any]:
     """Run one wave-radar + rival-PR triage pass using the shared board cache."""
     reg = SolverRegistry(cfg.root / "solvers", auto_waves_path=cfg.runs_dir / "auto_waves.json")
@@ -105,6 +107,7 @@ def run_triage_once(
         cache_path=cfg.runs_dir / "board_cache.json",
         cache_ttl_s=60.0,
     )
+    eff_min_points = (10000 if heavy else 0) if min_points is None else max(0, int(min_points))
     claimed = fetch_claimed_units_cached(upstream_repo=upstream_repo, ttl_s=45.0)
     recent_prs = _fetch_recent_prs(upstream_repo=upstream_repo) if fetch_templates else []
 
@@ -120,6 +123,9 @@ def run_triage_once(
     for row in board:
         if reg.match(row):
             covered_count += 1
+            continue
+        pts = int(row.get("points") or row.get("weight") or 0)
+        if eff_min_points > 0 and pts < eff_min_points:
             continue
         title = str(row.get("title") or "")
         sig = family_signature(row)
@@ -138,12 +144,16 @@ def run_triage_once(
                 "claimed": 0,
                 "total": 0,
                 "r15m": 0,
+                "max_points": 0,
                 "template": "",
                 "unit_ids": [],
             },
         )
         w["total"] += 1
         w["unit_ids"].append(uid)
+        if pts > w["max_points"]:
+            w["max_points"] = pts
+            w["sample_id"] = uid
         if row.get("offerable"):
             w["offerable"] += 1
         else:
@@ -176,39 +186,50 @@ def run_triage_once(
         w["template"] = str(tpl_paths[0]) if tpl_paths else ""
         w["templates"] = [str(p) for p in tpl_paths]
 
-    waves_sorted = sorted(
-        by_wave.values(),
-        key=lambda w: (-w["r15m"], -w["offerable"], -w["total"], w["wave_hash"]),
-    )
+    if heavy:
+        waves_sorted = sorted(
+            by_wave.values(),
+            key=lambda w: (-w["max_points"], -w["offerable"], -w["total"], w["wave_hash"]),
+        )
+    else:
+        waves_sorted = sorted(
+            by_wave.values(),
+            key=lambda w: (-w["r15m"], -w["offerable"], -w["total"], w["wave_hash"]),
+        )
 
-    # Write runs/waves.json & runs/waves.txt
+    # Write separate radar files when filtered (--heavy / --min-points) so balanced waves.{json,txt} stay intact.
+    is_filtered = bool(heavy or eff_min_points > 0)
+    json_name = "waves_heavy.json" if is_filtered else "waves.json"
+    txt_name = "waves_heavy.txt" if is_filtered else "waves.txt"
     ts_str = time.strftime("%Y-%m-%d %H:%M:%S")
     summary = {
         "updated_at": ts_str,
         "board_total": len(board),
         "covered_units": covered_count,
         "uncovered_waves": len(waves_sorted),
+        "heavy": heavy,
+        "min_points": eff_min_points,
         "waves": [{k: v for k, v in w.items() if k != "unit_ids"} for w in waves_sorted],
     }
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
-    tmp_json = cfg.runs_dir / "waves.json.tmp"
+    tmp_json = cfg.runs_dir / f"{json_name}.tmp"
     tmp_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_json, cfg.runs_dir / "waves.json")
+    os.replace(tmp_json, cfg.runs_dir / json_name)
 
     lines = [
-        f"ZAMA WAVE RADAR @ {ts_str} | board={len(board)} | covered={covered_count} | uncovered_waves={len(waves_sorted)}",
-        f"{'WHASH':10s} {'OFF':>4s} {'RES':>4s} {'CLM':>4s} {'R15m':>4s} {'KIND':7s} {'SAMPLE':14s} {'TEMPLATE':36s} TITLE",
-        "-" * 130,
+        f"ZAMA WAVE RADAR @ {ts_str} | board={len(board)} | covered={covered_count} | uncovered_waves={len(waves_sorted)} | heavy={heavy} min_pts={eff_min_points}",
+        f"{'WHASH':10s} {'MAXP':>5s} {'OFF':>4s} {'RES':>4s} {'CLM':>4s} {'R15m':>4s} {'KIND':7s} {'SAMPLE':14s} {'TEMPLATE':32s} TITLE",
+        "-" * 134,
     ]
     for w in waves_sorted[:40]:
         tpl_name = Path(w["template"]).name if w["template"] else "-"
         lines.append(
-            f"{w['wave_hash']:10s} {w['offerable']:4d} {w['reserved']:4d} {w['claimed']:4d} "
-            f"{w['r15m']:4d} {w['kind']:7s} {w['sample_id']:14s} {tpl_name[:36]:36s} {w['title'][:75]}"
+            f"{w['wave_hash']:10s} {w['max_points']:5d} {w['offerable']:4d} {w['reserved']:4d} {w['claimed']:4d} "
+            f"{w['r15m']:4d} {w['kind']:7s} {w['sample_id']:14s} {tpl_name[:32]:32s} {w['title'][:75]}"
         )
-    tmp_txt = cfg.runs_dir / "waves.txt.tmp"
+    tmp_txt = cfg.runs_dir / f"{txt_name}.tmp"
     tmp_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.replace(tmp_txt, cfg.runs_dir / "waves.txt")
+    os.replace(tmp_txt, cfg.runs_dir / txt_name)
 
     # Write per-wave DOSSIER.md (+ sample row.json + rival_diff.patch) for significant uncovered waves
     from .race import fetch_unit_detail
@@ -279,10 +300,19 @@ def run_triage(
     board_source: str | None = None,
     once: bool = True,
     poll_s: int = 60,
+    heavy: bool = False,
+    min_points: int | None = None,
+    fetch_templates: bool = True,
 ) -> int:
     while True:
         try:
-            s = run_triage_once(cfg, board_source=board_source)
+            s = run_triage_once(
+                cfg,
+                board_source=board_source,
+                fetch_templates=fetch_templates,
+                heavy=heavy,
+                min_points=min_points,
+            )
             print(
                 f"[triage] board={s['board_total']} covered={s['covered_units']} uncovered_waves={s['uncovered_waves']}",
                 flush=True,

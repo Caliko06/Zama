@@ -44,6 +44,20 @@ Every solver is a self-contained plugin under `solvers/<name>/`. Live `zama watc
    - If using Mac Air fleet, sync solvers and rebuild on Air: `./zama fleet --sync` (or `rsync` + `make build`).
    - Run `python3 -m unittest discover -s tests -q` before committing.
 
+## Heavy Milestone Mode & Single-Proof Shipping
+
+- **Heavy triage & race:** Run `./zama triage --heavy --once` (writes isolated `runs/waves_heavy.{txt,json}` without clobbering `runs/waves.{txt,json}`) or set `ZAMA_MODE=heavy` / `ZAMA_MIN_POINTS=10000` in `.env`, and run `./zama race --heavy` (`--balanced` overrides `ZAMA_MODE=heavy`; `--min-points 0` clears the threshold) to prioritize `>= 10,000`-pt milestones strictly by points DESC.
+- **Remote direct Lean verify & remote compute dispatch (isolated overlay `.olean` cache, zero git mutation):**
+  ```bash
+  ./zama verify <UNIT_ID> <PATH.lean> --standalone --remote
+  ./zama fleet --exec "<cmd>" [--timeout 300]
+  ```
+- **One-command fail-closed single-proof ship (authoritative `/desk/row` + targeted GitHub open-PR search -> prelint/imports/statement + `V_*`/`--k` check -> local/remote Lean with overlay cache -> post-verify re-check -> lease + PR + ledger; exits `2` on `[SKIP]`):**
+  ```bash
+  ./zama ship-proof <UNIT_ID> <PATH.lean> [--remote-lean] [--k <VAL>] [--dry-run]
+  ```
+- **Read-Prior-Art Gate (before coding any solver/SAT encoder):** Read exact theorem definitions under `<PNP_REPO>/lean/PEqualNP/Defs/` + `Library/` and 1–2 recent merged proofs in that family (`Outside/`). Never run recursive `grep -rn` over `Outside/` (use `ls` + targeted reads); see `docs/RULES.md` Rules 13–16.
+
 ## Key Paths
 
 - `solvers/*/solver.json` — registered solver plugins (`priority`, `timeout_s`, `match_regex`, `command`, `build`).

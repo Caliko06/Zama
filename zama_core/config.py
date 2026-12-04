@@ -22,6 +22,8 @@ class Config:
     openai_model: str
     remote_worker: str
     fleet_spec: str
+    mode: str = "balanced"
+    min_points: int = 0
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -46,7 +48,8 @@ def load_config(root: Path | None = None) -> Config:
     file_env = _parse_env_file(root_dir / ".env")
     # Exported so solver subprocesses (which only see os.environ) get the same values as Zama itself.
     for env_key in ("ZAMA_SSH_KEY", "ZAMA_SLOTS", "ZAMA_AIR_SLOTS", "ZAMA_STAGE_HOURS",
-                    "ZAMA_ONEGEN", "ZAMA_T2GEN", "ZAMA_CLAIMED_FILE"):
+                    "ZAMA_ONEGEN", "ZAMA_T2GEN", "ZAMA_CLAIMED_FILE", "ZAMA_LEAN_MEM_MB",
+                    "ZAMA_MODE", "ZAMA_MIN_POINTS"):
         if file_env.get(env_key) and env_key not in os.environ:
             os.environ[env_key] = file_env[env_key]
 
@@ -65,6 +68,13 @@ def load_config(root: Path | None = None) -> Config:
     pnp_repo = resolve_path(get("PNP_REPO", "../pequalnp"), "../pequalnp")
     os.environ.setdefault("PNP_REPO", str(pnp_repo))  # solvers (value7/w7.py) read the Lean toolchain from here
 
+    mode = (get("ZAMA_MODE", "balanced") or "balanced").strip().lower()
+    raw_min_pts = get("ZAMA_MIN_POINTS", "").strip()
+    try:
+        min_points = int(raw_min_pts) if raw_min_pts else (10000 if mode == "heavy" else 0)
+    except ValueError:
+        min_points = 10000 if mode == "heavy" else 0
+
     return Config(
         root=root_dir,
         pnp_repo=pnp_repo,
@@ -80,4 +90,6 @@ def load_config(root: Path | None = None) -> Config:
         openai_model=get("OPENAI_MODEL", ""),
         remote_worker=get("ZAMA_REMOTE_WORKER", ""),
         fleet_spec=get("ZAMA_FLEET", ""),
+        mode=mode,
+        min_points=min_points,
     )

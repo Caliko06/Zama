@@ -33,17 +33,39 @@ def title_to_regex(sample_title: str) -> str:
     return rx[:260]
 
 
+def is_value_row(row: dict[str, Any]) -> bool:
+    """Return True if `row` represents a value-kind unit (even when live /desk/row omits `kind`)."""
+    inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else (row.get("gap") if isinstance(row.get("gap"), dict) else row)
+    if not isinstance(inner, dict):
+        return False
+    kind = str(inner.get("kind") or row.get("kind") or "").lower()
+    if kind == "value":
+        return True
+    if any("@@VALUE@@" in str(inner.get(k) or "") for k in ("template", "statement", "file_form", "module")):
+        return True
+    if bool(inner.get("value_holes")):
+        return True
+    if "value_max" in inner and inner.get("value_max") is not None:
+        return True
+    return False
+
+
 def check_imports_ok(lean_path: Path, row: dict[str, Any]) -> tuple[bool, str]:
-    """Ensure every `import PEqualNP.*` in `lean_path` is permitted by the row's statement/template."""
-    inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else row
-    blob = "\n".join(str(inner.get(k) or "") for k in ("template", "statement", "prompt", "imports"))
-    allowed = set(re.findall(r"PEqualNP(?:\.[A-Za-z0-9_]+)+", blob))
-    allowed.add("PEqualNP.Defs")
+    """Ensure every `import` in `lean_path` is `Mathlib*` or explicitly listed in `row['imports']`."""
+    inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else (row.get("gap") if isinstance(row.get("gap"), dict) else row)
+    raw_imports = inner.get("imports") if isinstance(inner, dict) else None
+    if isinstance(raw_imports, list) and any(str(x).strip() for x in raw_imports):
+        allowed = {str(x).strip() for x in raw_imports if str(x).strip()}
+    else:
+        blob = "\n".join(str(inner.get(k) or "") for k in ("template", "statement", "prompt")) if isinstance(inner, dict) else ""
+        allowed = {"PEqualNP.Defs"} | set(re.findall(r"PEqualNP(?:\.[A-Za-z0-9_]+)+", blob))
     for lineno, line in enumerate(lean_path.read_text(encoding="utf-8").splitlines(), 1):
-        m = re.match(r"^\s*import\s+(PEqualNP\S*)", line)
+        m = re.match(r"^\s*import\s+(\S+)", line)
         if m:
             mod = m.group(1)
-            if mod not in allowed and not any(a.startswith(mod + ".") for a in allowed):
+            if mod == "Mathlib" or mod.startswith("Mathlib."):
+                continue
+            if mod not in allowed:
                 return False, f"L{lineno}: disallowed import {mod}"
     return True, "ok"
 
@@ -52,8 +74,8 @@ def check_statement_match(lean_path: Path, row: dict[str, Any], k: int = 0) -> t
     """Verify the generated .lean proves the row's exact predicates and arity parameters (<10 ms)."""
     inner = row["gaps"][0] if isinstance(row.get("gaps"), list) and row["gaps"] else row
     kind = str(inner.get("kind") or row.get("kind") or "").lower()
-    if lean_path.name.startswith("V_") and kind and kind != "value":
-        return False, f"value proof on non-value unit (kind={kind})"
+    if lean_path.name.startswith("V_") and not is_value_row(row):
+        return False, f"value proof on non-value unit (kind={kind or 'prove'})"
     stmt = str(inner.get("statement") or inner.get("template") or "").strip()
     if not stmt:
         return False, "no_statement_field"

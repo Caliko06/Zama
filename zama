@@ -11,6 +11,31 @@ import sys
 from pathlib import Path
 from typing import Any
 
+if sys.version_info < (3, 10) and os.environ.get("_ZAMA_REEXEC") != "1":
+    import subprocess as _subproc
+    _cur = os.path.realpath(sys.executable)
+    for _cand in (
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        shutil.which("python3.13"),
+        shutil.which("python3.12"),
+        shutil.which("python3.11"),
+        shutil.which("python3.10"),
+    ):
+        if not _cand or not os.path.isfile(_cand) or os.path.realpath(_cand) == _cur:
+            continue
+        try:
+            if _subproc.run(
+                [_cand, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"],
+                stdout=_subproc.DEVNULL,
+                stderr=_subproc.DEVNULL,
+                timeout=5,
+            ).returncode == 0:
+                os.environ["_ZAMA_REEXEC"] = "1"
+                os.execv(_cand, [_cand, *sys.argv])
+        except Exception:
+            continue
+
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -18,15 +43,33 @@ if str(ROOT) not in sys.path:
 from zama_core.autoprobe import run_autoprobe
 from zama_core.config import load_config
 from zama_core.distill import run_distill_scan
-from zama_core.fleet import parse_fleet_spec, probe_node
-from zama_core.ledger import Ledger
+from zama_core.fleet import (
+    RemoteSubmitBridge,
+    check_remote_lean,
+    parse_fleet_spec,
+    probe_node,
+    probe_remote_lean,
+    run_remote_cmd,
+)
+from zama_core.ledger import Ledger, Receipt, sha256_file
 from zama_core.onboard import run_onboard
-from zama_core.race import run_race
-from zama_core.registry import SolverRegistry
+from zama_core.race import (
+    _DESK_RAW,
+    desk_dead_reason,
+    fetch_unit_detail,
+    run_race,
+)
+from zama_core.registry import SolverRegistry, row_statement_text
 from zama_core.runner import process_row, run_loop
 from zama_core.triage import run_triage
 from zama_core.tui import render_snapshot_text, run_tui
-from zama_core.upstream import UpstreamBridge, prelint_lean
+from zama_core.upstream import (
+    UpstreamBridge,
+    check_exact_statement,
+    check_open_pr_for_unit_github,
+    prelint_lean,
+    strip_lean_comments,
+)
 from zama_core.vigia import is_stealth, run_vigia, set_stealth
 from zama_core.watch import Supervisor, ensure_supervisor_running, guard_lean_processes, is_supervisor_running, stop_supervisor
 
@@ -131,6 +174,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     return run_loop(cfg, once=args.once, submit=args.submit, unit_id=args.unit, hard=args.hard)
 
 
+def _pick_remote_lean_slot(cfg) -> tuple[Any, str] | None:
+    nodes = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
+    remotes = [n for n in nodes if not n.is_local]
+    if not remotes:
+        return None
+    air_slots = [p.strip() for p in os.environ.get("ZAMA_AIR_SLOTS", "").split(",") if p.strip()]
+    remote_repo = air_slots[0] if air_slots else os.environ.get("ZAMA_REMOTE_PNP_REPO", "~/pnp-cal")
+    return remotes[0], remote_repo
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     lean_path = Path(args.lean_file).resolve()
@@ -152,25 +205,49 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     if row:
         from zama_core.autoprobe import check_imports_ok, check_statement_match
+        vk_verify = getattr(args, "value_k", None)
         ok_i, msg_i = check_imports_ok(lean_path, row)
         if not ok_i:
             print(f"[FAIL] imports mismatch vs row['imports']: {msg_i}")
             return 1
-        ok_s, msg_s = check_statement_match(lean_path, row, k=getattr(args, "value_k", None) or 0)
+        ok_s, msg_s = check_statement_match(lean_path, row, k=vk_verify or 0)
         if not ok_s:
             print(f"[FAIL] statement mismatch vs row['statement']/row['template']: {msg_s}")
             return 1
+        ok_e, msg_e = check_exact_statement(lean_path, row, value_k=vk_verify)
+        if not ok_e:
+            print(f"[FAIL] {msg_e}")
+            return 1
         print("[OK  ] statement & imports match row.json")
 
-    bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
-    ok, msg = bridge.is_ready()
-    if not ok:
-        print(f"[FAIL] upstream: {msg}")
-        return 1
+    mem_mb = int(getattr(args, "mem_mb", 0) or os.environ.get("ZAMA_LEAN_MEM_MB", "8000") or 8000)
+    use_remote = bool(getattr(args, "remote", False))
+    if use_remote and args.standalone:
+        target = _pick_remote_lean_slot(cfg)
+        if target is None:
+            print("[FAIL] --remote requested but no remote node configured in ZAMA_FLEET/ZAMA_REMOTE_WORKER")
+            return 1
+        node, remote_repo = target
+        res = check_remote_lean(node, remote_repo, lean_path, mem_mb=mem_mb)
+    else:
+        bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+        ok, msg = bridge.is_ready()
+        if not ok:
+            print(f"[FAIL] upstream: {msg}")
+            return 1
+        old_mem = os.environ.get("ZAMA_LEAN_MEM_MB")
+        os.environ["ZAMA_LEAN_MEM_MB"] = str(mem_mb)
+        try:
+            res = bridge.check_standalone_lean(lean_path) if args.standalone else bridge.check(args.unit_id, lean_path)
+        finally:
+            if old_mem is None:
+                os.environ.pop("ZAMA_LEAN_MEM_MB", None)
+            else:
+                os.environ["ZAMA_LEAN_MEM_MB"] = old_mem
 
-    res = bridge.check_standalone_lean(lean_path) if args.standalone else bridge.check(args.unit_id, lean_path)
     if res.rc == 0:
-        print(f"[OK  ] lean verified in {res.elapsed_s:.2f}s")
+        where = "remote" if (use_remote and args.standalone) else "local"
+        print(f"[OK  ] lean verified ({where}) in {res.elapsed_s:.2f}s")
         return 0
     print(f"[FAIL] lean rc={res.rc} ({res.elapsed_s:.2f}s)")
     print((res.stderr or res.stdout).strip()[:800])
@@ -187,13 +264,20 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     target = args.target.strip()
     uid = target
     if not target.startswith("L-"):
-        wj = cfg.runs_dir / "waves.json"
-        if wj.is_file():
-            data = json.loads(wj.read_text(encoding="utf-8"))
+        for wname in ("waves_heavy.json", "waves.json"):
+            wj = cfg.runs_dir / wname
+            if not wj.is_file():
+                continue
+            try:
+                data = json.loads(wj.read_text(encoding="utf-8"))
+            except Exception:
+                continue
             for w in data.get("waves", []):
                 if str(w.get("wave_hash", "")).startswith(target):
                     uid = str(w.get("sample_id") or "")
                     break
+            if uid.startswith("L-"):
+                break
     if not uid.startswith("L-"):
         print(f"[FAIL] could not resolve '{target}' to a unit_id (run ./zama triage --once first)")
         return 1
@@ -392,8 +476,33 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_mode_flags(args: argparse.Namespace, cfg: Any) -> tuple[bool, int]:
+    """Resolve (heavy, min_points) with clean precedence: CLI flags > ZAMA_MODE/ZAMA_MIN_POINTS > defaults."""
+    arg_heavy = bool(getattr(args, "heavy", False))
+    arg_balanced = bool(getattr(args, "balanced", False))
+    arg_min = getattr(args, "min_points", None)
+
+    if arg_heavy:
+        heavy = True
+    elif arg_balanced:
+        heavy = False
+    else:
+        heavy = cfg.mode == "heavy"
+
+    if arg_min is not None:
+        min_pts = max(0, int(arg_min))
+    elif arg_heavy:
+        min_pts = cfg.min_points if cfg.mode == "heavy" else 10000
+    elif arg_balanced:
+        min_pts = 0
+    else:
+        min_pts = max(0, int(cfg.min_points))
+    return heavy, min_pts
+
+
 def cmd_race(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
+    heavy, min_pts = _resolve_mode_flags(args, cfg)
     return run_race(
         cfg,
         workers=args.workers,
@@ -408,6 +517,8 @@ def cmd_race(args: argparse.Namespace) -> int:
         board_source=args.board,
         skip_claimed=not args.include_claimed,
         max_units=args.max_units,
+        heavy=heavy,
+        min_points=min_pts,
     )
 
 
@@ -437,15 +548,40 @@ def cmd_stealth(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_fleet(_args: argparse.Namespace) -> int:
+def cmd_fleet(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     nodes = parse_fleet_spec(cfg.fleet_spec, fallback_remote=cfg.remote_worker)
+    exec_cmd = str(getattr(args, "exec", "") or "").strip()
+    if exec_cmd:
+        remotes = [n for n in nodes if not n.is_local]
+        target_name = str(getattr(args, "node", "") or "").strip()
+        if target_name:
+            node = next((n for n in remotes if n.name == target_name), None)
+            if node is None:
+                print(f"[FAIL] remote node '{target_name}' not found in fleet", file=sys.stderr)
+                return 1
+        elif remotes:
+            node = remotes[0]
+        else:
+            print("[FAIL] no remote SSH FleetNode configured", file=sys.stderr)
+            return 1
+        res = run_remote_cmd(node, exec_cmd, timeout_s=int(getattr(args, "timeout", 300) or 300))
+        if res.stdout:
+            sys.stdout.write(res.stdout)
+        if res.stderr:
+            sys.stderr.write(res.stderr)
+        return res.rc
+
+    air_slots = [p.strip() for p in os.environ.get("ZAMA_AIR_SLOTS", "").split(",") if p.strip()]
     failed = 0
     for n in nodes:
         ok, detail = probe_node(n)
         if not ok:
             failed += 1
         print(f"[{'OK  ' if ok else 'FAIL'}] {n.name:14s} target={n.target:26s} port={n.port:<5d} weight={n.weight}  {detail}")
+        if ok and not n.is_local and air_slots:
+            lok, ldetail = probe_remote_lean(n, air_slots[0])
+            print(f"[{'OK  ' if lok else 'WARN'}] {n.name:14s} lean_slot={air_slots[0]:24s} {ldetail}")
     return 1 if failed else 0
 
 
@@ -567,16 +703,43 @@ def cmd_flush(args: argparse.Namespace) -> int:
 
 def cmd_triage(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
+    heavy, min_pts = _resolve_mode_flags(args, cfg)
+    no_tpl = bool(getattr(args, "no_templates", False))
+    is_filtered = bool(heavy or min_pts > 0)
     if args.waves:
-        wp = cfg.runs_dir / "waves.txt"
+        wp = cfg.runs_dir / ("waves_heavy.txt" if is_filtered else "waves.txt")
         if wp.is_file():
-            print(wp.read_text(encoding="utf-8"), end="")
-            return 0
-        run_triage(cfg, board_source=args.board, once=True)
+            if not is_filtered:
+                print(wp.read_text(encoding="utf-8"), end="")
+                return 0
+            jp = cfg.runs_dir / "waves_heavy.json"
+            try:
+                meta = json.loads(jp.read_text(encoding="utf-8")) if jp.is_file() else {}
+            except Exception:
+                meta = {}
+            if meta.get("heavy") is heavy and int(meta.get("min_points") or 0) == min_pts:
+                print(wp.read_text(encoding="utf-8"), end="")
+                return 0
+        run_triage(
+            cfg,
+            board_source=args.board,
+            once=True,
+            heavy=heavy,
+            min_points=min_pts,
+            fetch_templates=not no_tpl,
+        )
         if wp.is_file():
             print(wp.read_text(encoding="utf-8"), end="")
         return 0
-    return run_triage(cfg, board_source=args.board, once=args.once, poll_s=args.poll)
+    return run_triage(
+        cfg,
+        board_source=args.board,
+        once=args.once,
+        poll_s=args.poll,
+        heavy=heavy,
+        min_points=min_pts,
+        fetch_templates=not no_tpl,
+    )
 
 
 def _run_native_tui(cfg, *, once: bool = False) -> int | None:
@@ -747,6 +910,227 @@ def cmd_stop(_args: argparse.Namespace) -> int:
     return 0 if ok or "not running" in msg else 1
 
 
+EXIT_SKIP = 2
+
+
+def _emit_ship_skip(unit_id: str, reason: str) -> int:
+    print(f"[SKIP] {unit_id}: {reason}")
+    print(json.dumps({"unit_id": unit_id, "status": "SKIPPED", "reason": reason}))
+    return EXIT_SKIP
+
+
+def cmd_ship_proof(args: argparse.Namespace) -> int:
+    """Hydrate authoritative row -> fail-closed dedup -> pre-lint/imports/stmt -> Lean verify -> re-check -> submit."""
+    import tempfile
+    from zama_core.autoprobe import check_imports_ok, check_statement_match, is_value_row
+
+    cfg = load_config(ROOT)
+    unit_id = args.unit_id.strip()
+    lean_path = Path(args.lean_file).resolve()
+    if not lean_path.is_file():
+        print(f"[FAIL] missing file: {lean_path}")
+        return 1
+
+    raw_src = lean_path.read_text(encoding="utf-8")
+    clean_src = strip_lean_comments(raw_src)
+
+    # Gate 1 (Authoritative row + /desk/row dedup BEFORE checking statement/imports)
+    row: dict[str, Any] = {}
+    if not args.dry_run:
+        fresh_row = fetch_unit_detail(unit_id, timeout_s=15)
+        raw_desk = _DESK_RAW.pop(unit_id, None)
+        if fresh_row is None or not isinstance(raw_desk, dict) or ("gaps" not in raw_desk and "checked" not in raw_desk):
+            print(f"[FAIL] could not verify live /desk/row for {unit_id} (fail-closed)")
+            return 1
+        dead = desk_dead_reason(unit_id, raw_desk)
+        if dead:
+            return _emit_ship_skip(unit_id, dead)
+        row = fresh_row
+    else:
+        if args.row:
+            raw_file = json.loads(Path(args.row).read_text(encoding="utf-8"))
+            row = (raw_file.get("gaps") or [None])[0] or raw_file.get("gap") or raw_file
+            dead = desk_dead_reason(unit_id, raw_file)
+            if not dead and isinstance(row, dict) and (row.get("pr_open") or row.get("pr_numbers")):
+                dead = "desk:pr_open"
+            if dead:
+                return _emit_ship_skip(unit_id, dead)
+        else:
+            fresh_row = fetch_unit_detail(unit_id, timeout_s=15)
+            raw_desk = _DESK_RAW.pop(unit_id, None)
+            if fresh_row is None or not isinstance(raw_desk, dict) or ("gaps" not in raw_desk and "checked" not in raw_desk):
+                print(f"[FAIL] could not verify /desk/row for {unit_id} (fail-closed)")
+                return 1
+            dead = desk_dead_reason(unit_id, raw_desk)
+            if dead:
+                return _emit_ship_skip(unit_id, dead)
+            row = fresh_row
+
+    if not row or not isinstance(row, dict):
+        print(f"[FAIL] could not load row metadata for {unit_id}")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="zama_ship_") as tmp_dir:
+        clean_path = Path(tmp_dir) / lean_path.name
+        clean_path.write_text(clean_src, encoding="utf-8")
+
+        kind = str(row.get("kind") or "").lower()
+        is_val = is_value_row(row)
+        if lean_path.name.startswith("V_") and not is_val:
+            print(f"[FAIL] value proof (V_*) on non-value unit (kind={kind or 'prove'})")
+            return 1
+        if is_val and args.k is None:
+            print("[FAIL] value unit requires --k <int> (statement/template contains @@VALUE@@)")
+            return 1
+
+        lint = prelint_lean(
+            clean_path,
+            template=str(row.get("template") or "") or None,
+            value_k=args.k,
+        )
+        if not lint.ok:
+            print(f"[FAIL] pre-lint ({lint.size_bytes} B): {'; '.join(lint.errors)}")
+            return 1
+        ok_i, msg_i = check_imports_ok(clean_path, row)
+        if not ok_i:
+            print(f"[FAIL] imports mismatch: {msg_i}")
+            return 1
+        ok_s, msg_s = check_statement_match(clean_path, row, k=args.k or 0)
+        if not ok_s:
+            print(f"[FAIL] statement mismatch: {msg_s}")
+            return 1
+        ok_e, msg_e = check_exact_statement(clean_path, row, value_k=args.k)
+        if not ok_e:
+            print(f"[FAIL] {msg_e}")
+            return 1
+        print(f"[OK  ] pre-lint + exact statement + imports ({lint.size_bytes} B)")
+
+        # Gate 2: Targeted GitHub open-PR search (fail-closed in live mode)
+        if not args.dry_run:
+            has_pr, pr_info = check_open_pr_for_unit_github(unit_id)
+            if has_pr is None:
+                print(f"[FAIL] GitHub open-PR check failed for {unit_id}: {pr_info} (fail-closed)")
+                return 1
+            if has_pr:
+                return _emit_ship_skip(unit_id, pr_info)
+
+        mem_mb = int(args.mem_mb or os.environ.get("ZAMA_LEAN_MEM_MB", "8000") or 8000)
+        remote_target = _pick_remote_lean_slot(cfg) if args.remote_lean else None
+        if args.remote_lean:
+            if remote_target is None:
+                print("[FAIL] --remote-lean requested but no remote node configured")
+                return 1
+            node, remote_repo = remote_target
+            chk = check_remote_lean(node, remote_repo, clean_path, mem_mb=mem_mb)
+            where = f"remote:{node.name}"
+        else:
+            bridge = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+            ok_b, msg_b = bridge.is_ready()
+            if not ok_b:
+                print(f"[FAIL] upstream: {msg_b}")
+                return 1
+            old_mem = os.environ.get("ZAMA_LEAN_MEM_MB")
+            os.environ["ZAMA_LEAN_MEM_MB"] = str(mem_mb)
+            try:
+                chk = bridge.check_standalone_lean(clean_path)
+            finally:
+                if old_mem is None:
+                    os.environ.pop("ZAMA_LEAN_MEM_MB", None)
+                else:
+                    os.environ["ZAMA_LEAN_MEM_MB"] = old_mem
+            where = "local"
+
+        if chk.rc != 0:
+            print(f"[FAIL] lean ({where}) rc={chk.rc} ({chk.elapsed_s:.2f}s)")
+            print((chk.stderr or chk.stdout).strip()[:800])
+            return 1 if chk.rc == EXIT_SKIP else chk.rc
+        print(f"[OK  ] lean verified ({where}) in {chk.elapsed_s:.2f}s")
+
+        if args.dry_run:
+            print(json.dumps({
+                "unit_id": unit_id,
+                "status": "DRY_RUN_VERIFIED",
+                "where": where,
+                "elapsed_s": round(chk.elapsed_s, 2),
+                "points": row.get("points"),
+                "size_bytes": lint.size_bytes,
+            }))
+            return 0
+
+        # Re-check both authoritative dedup gates right before submit (fail-closed)
+        fresh_post = fetch_unit_detail(unit_id, timeout_s=10)
+        raw_post = _DESK_RAW.pop(unit_id, None)
+        if fresh_post is None or not isinstance(raw_post, dict) or ("gaps" not in raw_post and "checked" not in raw_post):
+            print(f"[FAIL] could not re-verify live /desk/row before submit for {unit_id} (fail-closed)")
+            return 1
+        dead_post = desk_dead_reason(unit_id, raw_post)
+        if dead_post:
+            return _emit_ship_skip(unit_id, dead_post)
+        has_pr2, pr_info2 = check_open_pr_for_unit_github(unit_id)
+        if has_pr2 is None:
+            print(f"[FAIL] GitHub open-PR re-check failed before submit for {unit_id}: {pr_info2} (fail-closed)")
+            return 1
+        if has_pr2:
+            return _emit_ship_skip(unit_id, pr_info2)
+
+        if args.remote_lean and remote_target is not None:
+            node, remote_repo = remote_target
+            submitter: Any = RemoteSubmitBridge(node, remote_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+        else:
+            submitter = UpstreamBridge(cfg.pnp_repo, handle=cfg.pnp_handle, model=cfg.pnp_model)
+            ok_s2, msg_s2 = submitter.is_ready()
+            if not ok_s2:
+                print(f"[FAIL] upstream submit bridge: {msg_s2}")
+                return 1
+
+        sub = submitter.submit_ahead(
+            unit_id,
+            clean_path,
+            value_k=args.k,
+            reserved=bool(args.unleased or row.get("reserved")),
+            row=row,
+        )
+        if sub.rc != 0:
+            print(f"[FAIL] submit rc={sub.rc} ({sub.elapsed_s:.2f}s)")
+            print((sub.stderr or sub.stdout).strip()[:600])
+            return 1 if sub.rc == EXIT_SKIP else sub.rc
+
+        ledger = Ledger(cfg.ledger_path)
+        try:
+            stmt_h = row_statement_text(row)
+            rec = Receipt(
+                unit_id=unit_id,
+                family=str(row.get("family") or args.solver),
+                statement_sha256=sha256_file(clean_path) if not stmt_h else __import__("zama_core.ledger", fromlist=["sha256_text"]).sha256_text(stmt_h),
+                solver=args.solver,
+                provider="deterministic",
+                status="submitted",
+                lean_rc=0,
+                elapsed_s=chk.elapsed_s + sub.elapsed_s,
+                proof_sha256=sha256_file(clean_path),
+                metadata={
+                    "size_bytes": lint.size_bytes,
+                    "lean_path": str(lean_path),
+                    "where": where,
+                    "stripped_comments": raw_src != clean_src,
+                },
+            )
+            ledger.record(rec)
+            ledger.upsert_unit(unit_id, state="SUBMITTED", solver=args.solver, lean_path=str(lean_path), detail=f"{lint.size_bytes} B ({where})")
+        finally:
+            ledger.close()
+        print(f"[OK  ] submitted {unit_id} in {sub.elapsed_s:.2f}s\n{(sub.stdout or '').strip()[-400:]}")
+        print(json.dumps({
+            "unit_id": unit_id,
+            "status": "SHIPPED",
+            "where": where,
+            "elapsed_s": round(chk.elapsed_s + sub.elapsed_s, 2),
+            "points": row.get("points"),
+            "size_bytes": lint.size_bytes,
+        }))
+        return 0
+
+
 def cmd_bench(args: argparse.Namespace) -> int:
     import subprocess
     script = ROOT / "benchmarks" / "bench_value6.py"
@@ -790,10 +1174,24 @@ def main() -> int:
     vp = sub.add_parser("verify", help="Independently pre-lint and Lean-check a proof file")
     vp.add_argument("unit_id", help="Unit ID (e.g. L-lib-6312)")
     vp.add_argument("lean_file", help="Path to .lean proof file")
-    vp.add_argument("--standalone", action="store_true", help="Verify with 'lake env lean' without a desk lease")
+    vp.add_argument("--standalone", action="store_true", help="Verify with direct `lean` (cached LEAN_PATH) without a desk lease")
+    vp.add_argument("--remote", action="store_true", help="With --standalone, run direct Lean on the configured remote FleetNode")
+    vp.add_argument("--mem-mb", type=int, default=0, help="Memory limit in MiB passed to `lean -M` (default: ZAMA_LEAN_MEM_MB or 8000)")
     vp.add_argument("--row", help="Optional hydrated row.json to verify imports and theorem statement match")
     vp.add_argument("--value-k", type=int, default=None, help="Optional VALUE k for @@VALUE@@ statement match")
     vp.set_defaults(func=cmd_verify)
+
+    sp_pr = sub.add_parser("ship-proof", help="Lint -> PR-dedup -> Lean verify -> lease/submit a single .lean proof")
+    sp_pr.add_argument("unit_id", help="Unit ID (e.g. L-meta-20583)")
+    sp_pr.add_argument("lean_file", help="Path to .lean proof file")
+    sp_pr.add_argument("--k", type=int, default=None, help="VALUE k for @@VALUE@@ units")
+    sp_pr.add_argument("--remote-lean", action="store_true", help="Verify & submit via remote FleetNode slot")
+    sp_pr.add_argument("--mem-mb", type=int, default=0, help="Memory limit in MiB passed to `lean -M` (default: ZAMA_LEAN_MEM_MB or 8000)")
+    sp_pr.add_argument("--row", default="", help="Optional cached row.json path")
+    sp_pr.add_argument("--solver", default="manual", help="Solver label recorded in ledger")
+    sp_pr.add_argument("--dry-run", action="store_true", help="Verify locally/remotely without acquiring lease or opening PR")
+    sp_pr.add_argument("--unleased", action="store_true", help="Allow unleased submission if lease cannot be acquired")
+    sp_pr.set_defaults(func=cmd_ship_proof)
 
     lp = sub.add_parser("ledger", help="Show research ledger stats")
     lp.add_argument("--recent", type=int, default=10, help="Number of recent receipts to display")
@@ -820,6 +1218,10 @@ def main() -> int:
     rcp.add_argument("--board", help="Local JSON board file or custom board URL")
     rcp.add_argument("--include-claimed", action="store_true", help="Do not skip units with open rival PRs")
     rcp.add_argument("--max-units", type=int, default=0, help="Cap units processed per board pass (0 = unlimited)")
+    rc_mode = rcp.add_mutually_exclusive_group()
+    rc_mode.add_argument("--heavy", action="store_true", help="Heavy milestone mode (>=10000 pts default, sort highest points DESC)")
+    rc_mode.add_argument("--balanced", action="store_true", help="Force balanced mode (overrides ZAMA_MODE=heavy)")
+    rcp.add_argument("--min-points", type=int, default=None, help="Minimum unit points filter (explicit 0 disables threshold)")
     rcp.set_defaults(func=cmd_race)
 
     vgp = sub.add_parser("vigia", help="Silent event-driven lookout (exits 0 with EVENT <CODE> only when action is needed)")
@@ -834,7 +1236,10 @@ def main() -> int:
     stp.add_argument("action", nargs="?", default="status", choices=["on", "off", "status"])
     stp.set_defaults(func=cmd_stealth)
 
-    flp = sub.add_parser("fleet", help="Inspect configured multi-node SSH fleet health and weights")
+    flp = sub.add_parser("fleet", help="Inspect configured multi-node SSH fleet health or execute remote compute commands")
+    flp.add_argument("--exec", default="", help="Run a shell command on a remote SSH FleetNode with clean process-group timeout")
+    flp.add_argument("--node", default="", help="Target FleetNode name when using --exec (default: first remote node)")
+    flp.add_argument("--timeout", type=int, default=300, help="Timeout in seconds for --exec")
     flp.set_defaults(func=cmd_fleet)
 
     ap = sub.add_parser("autoprobe", help="Uncovered wave hunter: probe existing solvers on uncovered waves & hot-register")
@@ -849,6 +1254,11 @@ def main() -> int:
     tp.add_argument("--once", action="store_true", help="Run one triage scan and exit")
     tp.add_argument("--waves", action="store_true", help="Print current runs/waves.txt radar table")
     tp.add_argument("--poll", type=int, default=60, help="Triage scan interval in seconds")
+    tp_mode = tp.add_mutually_exclusive_group()
+    tp_mode.add_argument("--heavy", action="store_true", help="Heavy milestone radar (>=10000 pts default, sort max_points DESC)")
+    tp_mode.add_argument("--balanced", action="store_true", help="Force balanced radar (overrides ZAMA_MODE=heavy)")
+    tp.add_argument("--min-points", type=int, default=None, help="Minimum unit points filter (explicit 0 disables threshold)")
+    tp.add_argument("--no-templates", action="store_true", help="Skip downloading rival PR templates and sample row.json")
     tp.set_defaults(func=cmd_triage)
 
     ip = sub.add_parser("inspect", help="Fetch hydrated row.json + rival PRs + diff for a unit_id or wave_hash")

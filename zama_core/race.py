@@ -19,7 +19,7 @@ from .fleet import FleetHealth, RemoteSubmitBridge, parse_fleet_spec, run_remote
 from .ledger import Ledger, Receipt, sha256_file, sha256_text
 from .registry import SolverRegistry, row_statement_text, row_unit_id
 from .status import build_poll_reason, write_runtime_status
-from .upstream import UpstreamBridge, prelint_lean
+from .upstream import UpstreamBridge, fetch_open_pr_units_rest, prelint_lean
 
 DEFAULT_BOARD_URL = "https://pequalnp.com/desk/board"
 DEFAULT_UNIT_URL = "https://pequalnp.com/desk/unit/{unit_id}"
@@ -201,7 +201,7 @@ def _start_claimed_bg_updater(
     upstream_repo: str = DEFAULT_UPSTREAM_GH,
     *,
     handle: str = "",
-    interval_s: float = 20.0,
+    interval_s: float = 30.0,
 ) -> tuple[threading.Event, callable]:
     """Non-blocking background PR scanner (Shipping claimed.py parity).
 
@@ -248,6 +248,13 @@ def _start_claimed_bg_updater(
                     claimed.add(uid)
                     if ep > 0 and (not handle or author.lower() != handle.lower()):
                         rival_lines.append(f"{uid} {ep}")
+            rest_open = fetch_open_pr_units_rest(
+                upstream_repo=upstream_repo,
+                max_pages=5,
+                timeout_s=15,
+                run_fn=subprocess.run,
+            )
+            claimed |= rest_open
             with lock:
                 state["claimed"] = claimed
             with _PR_CACHE_LOCK:
@@ -280,7 +287,13 @@ def _start_claimed_bg_updater(
 
 
 def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int = 15) -> set[str]:
-    """Return unit IDs that already have an OPEN or MERGED PR on the upstream proofs repo."""
+    """Return unit IDs seen in the recent GitHub open-PR window or recent PR list (pre-filter only)."""
+    claimed = fetch_open_pr_units_rest(
+        upstream_repo=upstream_repo,
+        max_pages=5,
+        timeout_s=timeout_s,
+        run_fn=subprocess.run,
+    )
     try:
         proc = subprocess.run(
             ["gh", "pr", "list", "-R", upstream_repo, "--state", "all", "--limit", "500", "--json", "title,state"],
@@ -288,18 +301,16 @@ def fetch_claimed_units(upstream_repo: str = DEFAULT_UPSTREAM_GH, timeout_s: int
             text=True,
             timeout=timeout_s,
         )
-        if proc.returncode != 0:
-            return set()
-        prs = json.loads(proc.stdout)
-        claimed: set[str] = set()
-        for pr in prs:
-            if str(pr.get("state", "")).upper() == "CLOSED":
-                continue
-            for m in re.findall(r"\bL-[a-z]+-\d+\b", str(pr.get("title", ""))):
-                claimed.add(m)
-        return claimed
+        if proc.returncode == 0 and proc.stdout.strip():
+            prs = json.loads(proc.stdout)
+            for pr in prs:
+                if str(pr.get("state", "")).upper() == "CLOSED":
+                    continue
+                for m in re.findall(r"\bL-[a-z]+-\d+\b", str(pr.get("title", ""))):
+                    claimed.add(m)
     except Exception:
-        return set()
+        pass
+    return claimed
 
 
 def desk_row_has_pr(unit_id: str, timeout_s: int = 10) -> bool:
@@ -463,10 +474,13 @@ def run_race(
     board_source: str | None = None,
     skip_claimed: bool = True,
     max_units: int = 0,
+    heavy: bool = False,
+    min_points: int | None = None,
 ) -> int:
     n_workers = max(1, workers or min(os.cpu_count() or 4, 8))
     n_lean = max(1, lean_slots or 1)
     n_submit = max(1, submit_slots)
+    eff_min_points = (10000 if heavy else 0) if min_points is None else max(0, int(min_points))
     is_live_board = not (board_source and Path(board_source).is_file())
     try:
         stage_hours = float(os.environ.get("ZAMA_STAGE_HOURS", "0") or "0")
@@ -1042,6 +1056,8 @@ def run_race(
             already_solved_count = 0
             uncovered_count = 0
             for row in board:
+                if eff_min_points > 0 and int(row.get("points") or row.get("weight") or 0) < eff_min_points:
+                    continue
                 uid = row_unit_id(row)
                 matches = registry.match(row)
                 has_solver = bool(matches)
@@ -1069,16 +1085,26 @@ def run_race(
             seen_board_ids.update(row_unit_id(r) for r in board)
 
             fresh_set = set(fresh_ids)
-            candidates.sort(key=lambda pair: (
-                0 if row_unit_id(pair[0]) in fresh_set else 1,
-                0 if pair[0].get("offerable", True) else 1,
-                min((sp.priority for sp in pair[1]), default=100),
-                int(pair[0].get("value_max") or pair[0].get("vmax") or 999),
-                -int(pair[0].get("points") or pair[0].get("weight") or 0),
-            ))
+            if heavy:
+                candidates.sort(key=lambda pair: (
+                    -int(pair[0].get("points") or pair[0].get("weight") or 0),
+                    0 if pair[0].get("offerable", True) else 1,
+                    min((sp.priority for sp in pair[1]), default=100),
+                ))
+            else:
+                candidates.sort(key=lambda pair: (
+                    0 if row_unit_id(pair[0]) in fresh_set else 1,
+                    0 if pair[0].get("offerable", True) else 1,
+                    min((sp.priority for sp in pair[1]), default=100),
+                    int(pair[0].get("value_max") or pair[0].get("vmax") or 999),
+                    -int(pair[0].get("points") or pair[0].get("weight") or 0),
+                ))
 
             if max_units > 0:
                 selected_rows = [r for r, _ in candidates[:max_units]]
+            elif heavy and not once:
+                room = max(0, max(n_workers * 3, 12) - fast_q.qsize())
+                selected_rows = [r for r, _ in candidates[:room]]
             elif not once:
                 # Backpressure + fair multi-family round-robin (Shipping parity):
                 # fresh units always go first; remaining backlog interleaves families so
@@ -1115,9 +1141,9 @@ def run_race(
                     if uid in in_flight:
                         continue
                     in_flight.add(uid)
-                is_fast = (n_backlog_workers == 0) or (uid in fresh_set) or (not _is_backlog_hard(row, stage_hours))
+                is_fast = True if heavy else ((n_backlog_workers == 0) or (uid in fresh_set) or (not _is_backlog_hard(row, stage_hours)))
                 target_q = fast_q if is_fast else solve_q
-                prio = (0 if uid in fresh_set else 1) * 10000 + idx
+                prio = (0 if heavy or uid in fresh_set else 1) * 10000 + idx
                 target_q.put((prio, next(seq_gen), row))
                 enqueued += 1
 

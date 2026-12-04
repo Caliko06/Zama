@@ -1,13 +1,19 @@
 """Upstream pequalnp.com integration (tools/pnp.sh + CONTRIBUTING.md pre-lint)."""
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,8 +34,102 @@ class LintResult:
     size_bytes: int
 
 
+def strip_lean_comments(text: str) -> str:
+    """Remove `--`-only comment lines while preserving Lean code lines."""
+    out: list[str] = []
+    for ln in text.splitlines():
+        if ln.lstrip().startswith("--"):
+            continue
+        out.append(ln.rstrip())
+    return ("\n".join(out).strip() + "\n") if out else ""
+
+
 def _norm_ws(text: str) -> str:
     return " ".join(text.split())
+
+
+def _strip_outer_parens(s: str) -> str:
+    s = s.strip()
+    while len(s) >= 2 and s[0] == "(" and s[-1] == ")":
+        depth = 0
+        matched_end = True
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(s) - 1:
+                    matched_end = False
+                    break
+        if matched_end and depth == 0:
+            s = s[1:-1].strip()
+        else:
+            break
+    return s
+
+
+def _norm_lean_sig(s: str) -> str:
+    s = re.sub(r"\(i\s*:\s*Fin\s+6\)\s*\(j\s*:\s*Fin\s+6\)", "(i j : Fin 6)", s)
+    return " ".join(s.split())
+
+
+def check_exact_statement(
+    path: Path,
+    row: dict[str, Any],
+    *,
+    value_k: int | str | None = None,
+) -> tuple[bool, str]:
+    """Verify `path` declares the exact theorem module and statement required by `row`."""
+    if not path.is_file():
+        return False, f"missing file: {path}"
+    inner = (row.get("gaps") or [None])[0] or row.get("gap") or row
+    if not isinstance(inner, dict):
+        return False, "invalid row payload"
+
+    raw_stmt = str(inner.get("template") or inner.get("statement") or "").strip()
+    if not raw_stmt:
+        return False, "missing row statement/template"
+    if value_k is not None:
+        raw_stmt = raw_stmt.replace("@@VALUE@@", str(value_k))
+    if "@@VALUE@@" in raw_stmt:
+        return False, "unresolved @@VALUE@@ placeholder in statement"
+
+    parsed_mod: str | None = None
+    prop_body = raw_stmt
+    m_thm = re.match(r"^theorem\s+(\S+)\s*:\s*([\s\S]+)$", prop_body)
+    if m_thm:
+        parsed_mod = m_thm.group(1)
+        prop_body = re.sub(r":=\s*(?:by\b[\s\S]*|sorry\b[\s\S]*|trivial\b[\s\S]*)$", "", m_thm.group(2)).strip()
+
+    expected_mod: str | None = None
+    raw_mod = inner.get("module")
+    if isinstance(raw_mod, str) and raw_mod.strip():
+        expected_mod = raw_mod.strip()
+    else:
+        raw_file = inner.get("file_form") or inner.get("file")
+        if isinstance(raw_file, str) and raw_file.strip():
+            rf = raw_file.strip()
+            if value_k is not None:
+                rf = rf.replace("@@VALUE@@", str(value_k))
+            expected_mod = f"PEqualNP.Outside.{Path(rf).stem}"
+        elif parsed_mod:
+            expected_mod = parsed_mod
+    if expected_mod and value_k is not None:
+        expected_mod = expected_mod.replace("@@VALUE@@", str(value_k))
+    if expected_mod and "@@VALUE@@" in expected_mod:
+        return False, "unresolved @@VALUE@@ in module"
+
+    exp_body = _strip_outer_parens(_norm_lean_sig(prop_body))
+    if not exp_body:
+        return False, "empty normalized statement body"
+
+    lean_text = strip_lean_comments(path.read_text(encoding="utf-8", errors="replace"))
+    lean_norm = _norm_lean_sig(lean_text)
+    mod_pat = re.escape(expected_mod) if expected_mod else r"PEqualNP\.Outside\.[A-Za-z0-9_]+"
+    pat = rf"\btheorem\s+{mod_pat}\s*:\s*(?:\(\s*)?{re.escape(exp_body)}(?:\s*\))?\s*:="
+    if re.search(pat, lean_norm):
+        return True, "ok"
+    return False, f"exact theorem statement mismatch (expected module={expected_mod or 'PEqualNP.Outside.*'})"
 
 
 def prelint_lean(
@@ -57,6 +157,15 @@ def prelint_lean(
     in_imports = True
     seen_import = False
     for lineno, line in enumerate(lines, 1):
+        if re.search(r"\bsorry\b", line):
+            errors.append(f"L{lineno}: 'sorry' is forbidden")
+
+        if re.search(r"\bnative_decide\b", line):
+            errors.append(f"L{lineno}: 'native_decide' is forbidden")
+
+        if re.search(r"\baxiom\b", line):
+            errors.append(f"L{lineno}: 'axiom' is forbidden")
+
         stripped = line.strip()
         if in_imports:
             if stripped.startswith("import "):
@@ -74,15 +183,6 @@ def prelint_lean(
         code_part = line.split("--", 1)[0]
         if not in_imports and re.search(r"\bimport\b", code_part):
             errors.append(f"L{lineno}: word 'import' forbidden after import block")
-
-        if re.search(r"\bsorry\b", line):
-            errors.append(f"L{lineno}: 'sorry' is forbidden")
-
-        if re.search(r"\bnative_decide\b", line):
-            errors.append(f"L{lineno}: 'native_decide' is forbidden")
-
-        if re.match(r"^\s*axiom\b", line):
-            errors.append(f"L{lineno}: 'axiom' is forbidden")
 
         if re.match(r"^\s*set_option\b", line):
             m = re.match(r"^\s*set_option\s+([A-Za-z0-9_.]+)\s+\S+\s+in\s*$", line)
@@ -103,12 +203,120 @@ def prelint_lean(
     return LintResult(len(errors) == 0, errors, size)
 
 
+def fetch_open_pr_units_rest(
+    upstream_repo: str = "open-goat/pequalnp-proofs",
+    *,
+    max_pages: int = 5,
+    timeout_s: int = 15,
+    run_fn: Any = None,
+) -> set[str]:
+    """Fetch a bounded recent window of open PR unit IDs via GitHub REST API.
+
+    Note: repos with thousands of open PRs exceed `max_pages * 100`; this helper is
+    strictly a fast board pre-filter. Per-unit shipping dedup MUST use fail-closed
+    `/desk/row` + `check_open_pr_for_unit_github`.
+    """
+    exec_run = run_fn or subprocess.run
+    units: set[str] = set()
+    for pg in range(1, max(1, max_pages) + 1):
+        try:
+            proc = exec_run(
+                [
+                    "gh", "api",
+                    f"repos/{upstream_repo}/pulls?state=open&per_page=100&page={pg}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                break
+            arr = json.loads(proc.stdout)
+            if not isinstance(arr, list) or not arr:
+                break
+            for pr in arr:
+                if not isinstance(pr, dict):
+                    continue
+                if str(pr.get("state", "")).upper() == "CLOSED":
+                    continue
+                for uid in re.findall(r"\bL-[a-z]+-\d+\b", str(pr.get("title") or "")):
+                    units.add(uid)
+            if len(arr) < 100:
+                break
+        except Exception:
+            break
+    return units
+
+
+def check_open_pr_for_unit_github(
+    unit_id: str,
+    upstream_repo: str = "open-goat/pequalnp-proofs",
+    *,
+    timeout_s: int = 15,
+    run_fn: Any = None,
+) -> tuple[bool | None, str]:
+    """Check GitHub for any open PR matching `unit_id` (fail-closed on API/CLI error).
+
+    Returns:
+        (True, reason)  -> at least one matching open PR found.
+        (False, "")     -> search succeeded cleanly with 0 matching open PRs.
+        (None, reason)  -> query failed or returned malformed payload (caller should fail closed).
+    """
+    exec_run = run_fn or subprocess.run
+    q = urllib.parse.quote(f'repo:{upstream_repo} is:pr is:open "{unit_id}" in:title', safe="")
+    try:
+        proc = exec_run(
+            ["gh", "api", f"search/issues?q={q}&per_page=10"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
+    except Exception as exc:
+        return None, f"gh search error: {exc}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"rc={proc.returncode}").strip()[:160]
+        return None, f"gh search failed: {detail}"
+    try:
+        data = json.loads(proc.stdout or "{}")
+    except Exception as exc:
+        return None, f"gh search invalid JSON: {exc}"
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return None, "gh search response missing items list"
+    pat = re.compile(rf"\b{re.escape(unit_id)}\b")
+    for it in data["items"]:
+        if not isinstance(it, dict):
+            continue
+        if str(it.get("state") or "").lower() != "open":
+            continue
+        title = str(it.get("title") or "")
+        if pat.search(title):
+            num = it.get("number")
+            num_txt = f" #{num}" if num else ""
+            return True, f"open PR{num_txt} already exists ({title[:80]})"
+    return False, ""
+
+
 @dataclass
 class CommandResult:
     rc: int
     stdout: str
     stderr: str
     elapsed_s: float
+
+
+def _olean_overlay_dir(lean_dir: Path) -> Path:
+    """Return an isolated per-workspace temp directory for on-demand `.olean` caches."""
+    digest = hashlib.sha1(str(lean_dir.resolve()).encode("utf-8")).hexdigest()[:12]
+    return Path(tempfile.gettempdir()) / f"zama_oleans_{digest}"
+
+
+def _safe_file_mtime(path: Path) -> float | None:
+    try:
+        if path.is_file():
+            return path.stat().st_mtime
+    except OSError:
+        return None
+    return None
 
 
 class UpstreamBridge:
@@ -283,6 +491,7 @@ class UpstreamBridge:
         if key in cache:
             return cache[key]
         base_env = self._env()
+        overlay_dir = str(_olean_overlay_dir(lean_dir))
         try:
             proc = subprocess.run(
                 ["lake", "env", "sh", "-c", 'printf "%s\\n%s\\n" "$(command -v lean)" "$LEAN_PATH"'],
@@ -295,22 +504,221 @@ class UpstreamBridge:
             lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
             if proc.returncode == 0 and len(lines) >= 2 and os.path.isfile(lines[0]):
                 env = dict(base_env)
-                env["LEAN_PATH"] = lines[1]
+                lp_parts = [overlay_dir, *[p for p in lines[1].split(":") if p]]
+                env["LEAN_PATH"] = ":".join(dict.fromkeys(lp_parts))
                 cache[key] = (lines[0], env)
                 return cache[key]
+        except Exception:
+            pass
+        # Fallback when `lake env` fails (e.g. symlinked .lake/packages error 17): assemble LEAN_PATH directly
+        try:
+            lean_bin = base_env.get("LEAN")
+            if not lean_bin or not os.path.isfile(lean_bin):
+                try:
+                    ep = subprocess.run(["elan", "which", "lean"], cwd=key, env=base_env, capture_output=True, text=True, timeout=10)
+                    if ep.returncode == 0 and ep.stdout.strip() and os.path.isfile(ep.stdout.strip()):
+                        lean_bin = ep.stdout.strip()
+                except Exception:
+                    lean_bin = None
+            if not lean_bin or not os.path.isfile(lean_bin):
+                lean_bin = shutil.which("lean", path=base_env.get("PATH"))
+            if lean_bin and os.path.isfile(lean_bin):
+                parts: list[str] = [overlay_dir]
+                build_lib = lean_dir / ".lake" / "build" / "lib" / "lean"
+                try:
+                    if build_lib.is_dir():
+                        parts.append(str(build_lib.resolve()))
+                except OSError:
+                    pass
+                try:
+                    pkg_root = (lean_dir / ".lake" / "packages").resolve()
+                    if pkg_root.is_dir():
+                        for pkg in sorted(pkg_root.iterdir()):
+                            pl = pkg / ".lake" / "build" / "lib" / "lean"
+                            if pl.is_dir():
+                                parts.append(str(pl))
+                except OSError:
+                    pass
+                tc_lib = Path(lean_bin).resolve().parent.parent / "lib" / "lean"
+                if tc_lib.is_dir():
+                    parts.append(str(tc_lib))
+                if len(parts) > 1:
+                    env = dict(base_env)
+                    env["LEAN_PATH"] = ":".join(dict.fromkeys(parts))
+                    cache[key] = (lean_bin, env)
+                    return cache[key]
         except Exception:
             pass
         cache[key] = None
         return None
 
+    def _ensure_library_oleans(
+        self,
+        lean_dir: Path,
+        lean_bin: str,
+        env: dict[str, str],
+        src_text: str,
+        *,
+        mem_mb: int = 8000,
+        timeout_s: int = 180,
+    ) -> CommandResult | None:
+        """Compile missing/stale non-Outside internal `PEqualNP.*` `.olean`s into an isolated overlay cache."""
+        lean_dir = lean_dir.resolve()
+        overlay_root = _olean_overlay_dir(lean_dir)
+        prebuilt_root = lean_dir / ".lake" / "build" / "lib" / "lean"
+        imp_re = re.compile(r"^\s*import\s+(PEqualNP\.[A-Za-z0-9_.]+)", re.M)
+        run_env = dict(env)
+        existing_lp = [p for p in run_env.get("LEAN_PATH", "").split(":") if p]
+        run_env["LEAN_PATH"] = ":".join(dict.fromkeys([str(overlay_root), *existing_lp]))
+
+        try:
+            overlay_root.mkdir(parents=True, exist_ok=True)
+            lock_path = overlay_root / ".build.lock"
+            lock_fh = open(lock_path, "a+", encoding="utf-8")
+        except OSError as exc:
+            return CommandResult(1, "", f"olean overlay error: {exc}", 0.0)
+
+        try:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            except OSError as exc:
+                return CommandResult(1, "", f"olean overlay lock error: {exc}", 0.0)
+
+            memo: dict[str, tuple[bool, float]] = {}
+            visiting: set[str] = set()
+            order: list[tuple[Path, Path]] = []
+
+            def visit(mod: str) -> tuple[bool, float]:
+                if mod in memo:
+                    return memo[mod]
+                if mod in visiting or mod.startswith("PEqualNP.Outside."):
+                    return False, 0.0
+                visiting.add(mod)
+                rel = Path(*mod.split("."))
+                src_path = lean_dir / rel.with_suffix(".lean")
+                overlay_ol = overlay_root / rel.with_suffix(".olean")
+                prebuilt_ol = prebuilt_root / rel.with_suffix(".olean")
+
+                ov_mt = _safe_file_mtime(overlay_ol)
+                pb_mt = _safe_file_mtime(prebuilt_ol)
+                if ov_mt is not None and pb_mt is not None and pb_mt > ov_mt:
+                    try:
+                        overlay_ol.unlink()
+                    except OSError:
+                        pass
+                    ov_mt = None
+
+                active_mt = ov_mt if ov_mt is not None else pb_mt
+
+                if not src_path.is_file():
+                    visiting.remove(mod)
+                    res_val = (False, active_mt or 0.0)
+                    memo[mod] = res_val
+                    return res_val
+
+                try:
+                    src_mtime = src_path.stat().st_mtime
+                    sub_txt = src_path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    visiting.remove(mod)
+                    res_val = (False, active_mt or 0.0)
+                    memo[mod] = res_val
+                    return res_val
+
+                dep_stale = False
+                max_dep_mtime = 0.0
+                for dep in imp_re.findall(sub_txt):
+                    d_changed, d_mtime = visit(dep)
+                    if d_changed:
+                        dep_stale = True
+                    if d_mtime > max_dep_mtime:
+                        max_dep_mtime = d_mtime
+
+                visiting.remove(mod)
+                req_mtime = max(src_mtime, max_dep_mtime)
+                if ov_mt is not None and (dep_stale or ov_mt < req_mtime):
+                    if pb_mt is not None and not dep_stale and pb_mt >= req_mtime:
+                        try:
+                            overlay_ol.unlink()
+                        except OSError:
+                            pass
+                        ov_mt = None
+                        active_mt = pb_mt
+
+                if active_mt is not None and not dep_stale and active_mt >= req_mtime:
+                    res_val = (False, active_mt)
+                    memo[mod] = res_val
+                    return res_val
+
+                order.append((src_path, overlay_ol))
+                res_val = (True, max(req_mtime, time.time()))
+                memo[mod] = res_val
+                return res_val
+
+            for mod in imp_re.findall(src_text):
+                visit(mod)
+
+            for src_path, overlay_ol in order:
+                t0 = time.monotonic()
+                tmp_ol = overlay_ol.with_name(f".{overlay_ol.stem}.{os.getpid()}.tmp.olean")
+                try:
+                    overlay_ol.parent.mkdir(parents=True, exist_ok=True)
+                    proc = subprocess.run(
+                        [lean_bin, "-j", "1", "-M", str(mem_mb), "-R", str(lean_dir), "-o", str(tmp_ol), str(src_path)],
+                        cwd=str(lean_dir),
+                        env=run_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_s,
+                    )
+                    if proc.returncode != 0:
+                        return CommandResult(proc.returncode, proc.stdout, proc.stderr, time.monotonic() - t0)
+                    os.replace(tmp_ol, overlay_ol)
+                except subprocess.TimeoutExpired:
+                    return CommandResult(124, "", f"helper olean timeout after {timeout_s}s: {src_path.name}", time.monotonic() - t0)
+                except OSError as exc:
+                    return CommandResult(1, "", f"olean build failed for {src_path.name}: {exc}", time.monotonic() - t0)
+                finally:
+                    try:
+                        if tmp_ol.exists():
+                            tmp_ol.unlink()
+                    except OSError:
+                        pass
+            return None
+        finally:
+            try:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            lock_fh.close()
+
     def check_standalone_lean(self, lean_file: Path, timeout_s: int = 360) -> CommandResult:
-        """Verify a standalone .lean file directly using cached LEAN_PATH + `lean -j 1 -M 4500` (fallback: `lake env lean`)."""
+        """Verify a standalone .lean file directly using cached LEAN_PATH + `lean -j 1 -M 8000` (fallback: `lake env lean`)."""
         t0 = time.monotonic()
         lean_dir = self.pnp_repo / "lean"
-        mem_mb = os.environ.get("ZAMA_LEAN_MEM_MB", "4500")
+        mem_mb = os.environ.get("ZAMA_LEAN_MEM_MB", "8000")
         resolved = self._resolve_lean_env(lean_dir)
         if resolved is not None:
             lean_bin, env = resolved
+            overlay_str = str(_olean_overlay_dir(lean_dir))
+            run_env = dict(env)
+            lp_items = [p for p in run_env.get("LEAN_PATH", "").split(":") if p]
+            run_env["LEAN_PATH"] = ":".join(dict.fromkeys([overlay_str, *lp_items]))
+            try:
+                src_text = lean_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                src_text = ""
+            dep_err = self._ensure_library_oleans(
+                lean_dir,
+                lean_bin,
+                run_env,
+                src_text,
+                mem_mb=int(mem_mb or 8000),
+                timeout_s=min(180, timeout_s),
+            )
+            if dep_err is not None:
+                return dep_err
+            env = run_env
             cmd = [lean_bin, "-j", "1", "-M", str(mem_mb), str(lean_file.resolve())]
         else:
             env = self._env()
