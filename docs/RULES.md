@@ -70,3 +70,31 @@ Every rule below was extracted from a real production failure, bottleneck, or wa
 ## 16. Heavy Milestone Mode (Eliminate PR-Count Speed Bias)
 - **Failure observed**: Default fresh-first / priority sorting starved >=10,000-pt open/hard backlog milestones behind small warmup units, and heavy triage clobbered the balanced `runs/waves.{txt,json}` radar.
 - **Rule**: Use `ZAMA_MODE=heavy` / `ZAMA_MIN_POINTS=10000` (or `--heavy` / `--balanced` / `--min-points` on `race` and `triage`) to filter out low-point speed waves and rank targets strictly by `points DESC` / `max_points DESC`; filtered triage writes isolated `runs/waves_heavy.{txt,json}` without overwriting balanced radar files. Ship single breakthrough proofs cleanly via `./zama ship-proof <unit_id> <lean_file> --remote-lean`.
+
+## 17. Feasibility-First & Calibration Gate for `pr_open == 0` Heavy Rows
+- **Failure observed**: Hours of search compute were spent hunting `<= K` witnesses on 14,400-pt `pr_open == 0` units whose stated bounds sit 1–5 gates below the true minimum (`optimal6`, `small_inc`, `rectcov`, `L-meta-25655`, `L-meta-109271`) or whose desk state changed to `withdrawn`/`held_now=true` (`L-meta-59560`, `20239`, `20213`, `clb-209`).
+- **Rule**: Before building any search engine on a `pr_open == 0` heavy row:
+  1. Hydrate live `/desk/row?gap=<id>` (`d["gaps"][0]` — verify `offerable_now`, not `withdrawn`/`checked`, not `held_now`) and compare merged sibling bounds.
+  2. Require a mandatory **known-feasible calibration test** (`K+1`, `dim-1`, or a merged sibling table) before trusting negative outcomes or tuning search parameters; if an optimizer stalls on known-feasible controls, abandon that optimizer immediately.
+  3. Stop local witness search once Hamming error hits `H = 1` fast and plateaus across 10M+ evaluations without hitting `H = 0`; pivot to open `refute` / lower-bound twins instead.
+
+## 18. Banned Dead-End Representations
+- **Failure observed**:
+  - Naive one-hot operand-selector CNFs (`hc_31.cnf`, `m25655`, `m42696`, `m18683`, `clb-209`) hung for 177–900 s in both `cadical` and `kissat` (0 SAT, 0 UNSAT), even on known-SAT `K=9` `5x5` tables.
+  - Nonconvex quartic gradient descent on `SO(M, C)` for `L-gct-179`/`229` stalled at spurious `grad ~ 1e-15` stationary basins (`ver400 = 5.94e-2` at feasible `dim=4`).
+- **Rule**: Do not deploy naive one-hot operand-selector CNFs on `K >= 9` circuits or random-start gradient descent on polynomial varieties. Exact `K >= 9` circuit synthesis/refutation requires Lean-semantics-sound normal forms and symmetry breaking (`solvers/optimal6/vendor/opt6sat.py`); algebraic varieties require exact symbolic, finite-field, or Groebner methods.
+
+## 19. Exact Lean Kernel Semantics & Proof Idioms Gate
+- **Failure observed**: Off-spec encodings and invalid proof tactics wasted runs because Lean's exact semantics differed from informal expectations (`Circuit.depth` maximizing `.not`'s dummy second operand, `.output` wire index being unconstrained, `GateOp` lacking `DecidableEq` causing `<;> decide` failures).
+- **Rule**: Read `PEqualNP/Defs/` verbatim before encoding any constraint or proof emitter:
+  - `Circuit.depth` maximizes over ALL listed inputs on `.not`; `FanInTwo` permits 0-, 1-, and 2-operand gates; `C.output` is an unconstrained `Nat`.
+  - `PEqualNP.MetaComplexity.tableIndex` is LSB-first.
+  - `GateOp` has no `DecidableEq`: `RepSizeAtMost` gate-set checks must close with `rcases hg with rfl | ... <;> simp`, not `<;> decide`.
+
+## 20. Air M5 Compute Hygiene & Anti-Overlap Discipline
+- **Failure observed**: Overlapping assignments burned tokens on the same targets (`25655`), background SSH commands without stdin redirection hung (`rc=124`), unmaintained rate-limited sessions risked stranding unsaved scratch logs (`heavy-air-pcx-1`), and running Lean locally failed when local `~/pnp/lean` lacked Mathlib `.olean`s.
+- **Rule**:
+  - Assign strictly disjoint unit IDs per worker/delegate.
+  - Whenever local `~/pnp/lean` lacks Mathlib `.olean`s, route Lean verification straight to Air M5 (`./zama verify ... --standalone --remote` and `./zama ship-proof ... --remote-lean`).
+  - Detach remote Air SSH jobs with `</dev/null >file.log 2>&1 &`, keep Python scripts executed on Air compatible with Python `3.9.6`, and write findings incrementally to committed workstream docs so rate limits never strand discoveries.
+

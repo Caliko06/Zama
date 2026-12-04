@@ -56,12 +56,13 @@ Every solver is a self-contained plugin under `solvers/<name>/`. Live `zama watc
   ```bash
   ./zama ship-proof <UNIT_ID> <PATH.lean> [--remote-lean] [--k <VAL>] [--dry-run]
   ```
-- **Read-Prior-Art Gate (before coding any solver/SAT encoder):** Read exact theorem definitions under `<PNP_REPO>/lean/PEqualNP/Defs/` + `Library/` and 1–2 recent merged proofs in that family (`Outside/`). Never run recursive `grep -rn` over `Outside/` (use `ls` + targeted reads); see `docs/RULES.md` Rules 13–16.
+- **Read-Prior-Art Gate (before coding any solver/SAT encoder):** Read exact theorem definitions under `<PNP_REPO>/lean/PEqualNP/Defs/` + `Library/` and 1–2 recent merged proofs in that family (`Outside/`). Never run recursive `grep -rn` over `Outside/` (use `ls` + targeted reads); see `docs/RULES.md` Rules 13–20 and the 2026-12-04 14.4k dead-end registry in `docs/FIELD_NOTES.md`.
+- **Lean Mathlib fallback:** If local `~/pnp/lean` lacks Mathlib `.olean`s, run verification directly via `--remote` / `--remote-lean` (Air M5), never in repeated local retries.
 
 ## Key Paths
 
 - `solvers/*/solver.json` — registered solver plugins (`priority`, `timeout_s`, `match_regex`, `command`, `build`).
 - `templates/lean/INDEX.md` & `templates/engines/INDEX.md` — reusable Lean templates and C++ search engines.
 - `runs/waves.txt` & `runs/triage/<wh>/` — live wave radar, rival PRs, and dossiers.
-- `docs/RULES.md` — operational invariants (P-core `launchd`, 429 cache, `pnp.sh` contract).
+- `docs/RULES.md` — operational invariants (Rules 1–20: P-core `launchd`, 429 cache, `pnp.sh`, heavy-campaign calibration & Lean gates).
 - Never commit `.env` or `solvers/value6/found/`.
