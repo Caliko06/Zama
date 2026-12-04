@@ -1,0 +1,37 @@
+{
+  "updated_at": "2026-12-04T00:00:00.000Z",
+  "gaps": [
+    {
+      "id": "L-meta-fixture-opt6",
+      "title": "An optimal 8-gate circuit of depth at most 5 for six-input table 1688841270657022",
+      "statement": "\u2203 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.FanInTwo C \u2227\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 6 C \u2227\n  C.size = 8 \u2227 C.depth 6 \u2264 5 \u2227\n  \u2200 x : Fin 6 \u2192 Bool,\n    C.eval (List.ofFn x) = (fun x : Fin 6 \u2192 Bool => (1688841270657022 : \u2115).testBit (PEqualNP.MetaComplexity.tableIndex x)) x",
+      "file": "lean/PEqualNP/Outside/L_meta_fixture_opt6.lean",
+      "module": "PEqualNP.Outside.L_meta_fixture_opt6",
+      "imports": [
+        "PEqualNP.Defs",
+        "PEqualNP.Defs.MetaComplexity",
+        "PEqualNP.Defs.NestedCoverCircuit"
+      ],
+      "unlocks": "fixture",
+      "context": "solver regression fixture: table of board unit L-meta-135923 at depth 5, its true minimum (.lean witness independently checked on the fleet). L-meta-135923 itself asks for depth 4 and is unsatisfiable.",
+      "dead": [],
+      "weight": 40,
+      "parallel": 1,
+      "lane": "main",
+      "depth": 0,
+      "find": true,
+      "takes_cuts": false,
+      "sketch": "fixture",
+      "pr_open": 0,
+      "pr_numbers": [],
+      "answer_known": false,
+      "level": "solid",
+      "held_now": false,
+      "holders_now": 0,
+      "offerable_now": false,
+      "posted_at": "2026-12-04T00:00:00.000Z"
+    }
+  ],
+  "checked": [],
+  "withdrawn": {}
+}

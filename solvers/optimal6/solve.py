@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""optimal6: "An optimal N-gate circuit [of depth at most D] for six-input table T [with at most K NOT gates]" (wave 6799de2286).
-Vendored from pequalnp-auto/pipeline/sol/optgen.py: ra/cgp6_fast (or cgp6_notcap when K is set) over seeds, first circuit
-meeting the depth/NOT bound, dead AND gates pad to exactly N, 64-point re-check, King-ty's merged proof shape (#159038).
-EXPERIMENTAL, measured 2026-12-03: one depth-5 unit solved (0.85 s, Lean pass); production 0/109 (depth-4 and NOT-bounded
-units miss: needs a depth-aware search). Prints `OK <path> k=0`, exit 3 when no circuit is found."""
-import os, subprocess, sys
+"""optimal6: "An optimal N-gate circuit [of depth at most D] for six-input table T [with at most K NOT gates]".
+
+Exact synthesis (`vendor/opt6sat.py`), not a heuristic: the CNF is model-complete for the Lean
+statement, so an UNSAT answer means no such circuit exists and a SAT answer always comes with a
+witness that is re-evaluated on all 64 assignments and re-checked against Lean's size, fan-in,
+reads-back, depth and NOT-count definitions before the .lean file is written.
+
+Run: `python3 solve.py <row.json> <out_dir>`; env OPT_T (SAT seconds, 120), OPT_CGP_T (CGP
+fast-path seconds, 2), OPT_SOLVER (cadical|kissat), OPT_RELAX_T (probe the one-step relaxation
+after an UNSAT, 0). Prints `OK <path> k=0`; exit 2 = statement shape not handled, 3 = no circuit.
+"""
+import os
+import subprocess
+import sys
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 raise SystemExit(subprocess.run([sys.executable, os.path.join(HERE, "vendor", "optgen.py"), *sys.argv[1:]]).returncode)
