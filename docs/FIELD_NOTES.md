@@ -73,3 +73,10 @@ Lessons from running a private pipeline (the same method as Zama) from 2026-11-2
   - **`air_pcx` (`L-pcx-133/151/181/189`):** Blocked when Claude hit its 5h rate limit (`selsym` / `selres2` on `PHP(4,3)` did not close `K=33` after `1,041.1 s`, `0` PRs).
 - **Viable heavy pivot (if resumed):** Abandon `<= K` witness sweeps on unclosed rows; attack open lower-bound / refutation counterparts (`L-meta-10008` `> 17` on `PG(2,5)`, `L-meta-109270`, `L-meta-42691` wave, `L-clb-150` wave) via counting/moment bounds or compact UNSAT certificates (`< 512 KiB`), and treat `L-gct-179`/`229`/`219` strictly with exact finite-field / Groebner algebra.
 
+
+## 2026-12-05 shipping review (pequalnp-auto pipeline, commits 817b154..cb5cf75)
+- **Late PRs were our own send queue, not dedup or sight.** 12-03: 1082 of 1942 L-lib PRs landed after a rival PR, losing by a median of 24 s, while `fastpr` (3 REST writes per PR behind one lock, 80 writes/min) took a median of 48 s. Fix: one `git fast-import` + one `git push` per burst (20 branches in 4.9 s), one REST write per PR, pulls every 0.8 s.
+- **Final open-PR check right before POST pulls.** The old gate ran before a queue of up to 90 s (23 of our 198 open PRs were dups). Now the 100 newest open PRs are read (<= 2 s old) before every send; if GitHub does not answer, nothing is sent.
+- **Rival PR that fails Lean (OWNER rule).** Send over it only if every open rival PR fails Lean and none is merged. Hard units: rival file <= 1000 lines; others: <= 200 lines.
+- **Desk starvation = landers.** Merges fell from 200-550/h to 0-216/h after 12-04 04h local; 12,322 open PRs sit on 11,343 units, so `offerable_now=0`.
+- **∀ L-lib units:** codex (`codex exec`) solved 5 of 7 in round 1 (median 45 s, rival min 178 s); Lean-verified live first PR on L-lib-24584. DeepSeek via `opencode run` copied files (invalid bench); `claude -p` profiles failed login. Lean `-M 4500` fails with `import Mathlib`; use 6000.
