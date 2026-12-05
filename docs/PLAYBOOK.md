@@ -59,33 +59,18 @@ Every unit moves through a strict deterministic pipeline designed to minimize wa
 | Known families (`value6`, `value7`, `foud6`, `sixl`, ...) | C/C++20 + Lean templates | Never |
 | New wave matching an existing solver | `zama autoprobe` (hot-reloads `auto_waves.json`) | Never |
 | Deadlocked `.git/index.lock`, hung `pnp.sh`, runaway Lean/solver | `watch.py` (`guard_lean_processes` + `recover_stuck_state`) | Never |
-| Process crashes & restarts | `Supervisor` (`flock` + exponential backoff) + `launchd`/`systemd` | Never |
+| Worker crashes & restarts (while started) | `Supervisor` (`flock` + exponential backoff) | Never |
 | Genuinely novel zero-day theorem family | Queued in `runs/zeroday_queue.jsonl` | Wake agent once to distill a new C/C++ + Lean template plugin |
 
 **Golden rule**: Never pay an LLM to prove 100 individual theorems when you can spend one session turning the family into a deterministic solver plugin under `solvers/`.
 
 ---
 
-## 4. Staying Active All Night Unattended
+## 4. Running Overnight
 
-### Option A: One-command detached mode (macOS & Linux)
-```bash
-./zama ship --submit --detach
-```
-- Uses exclusive `flock` (`runs/.supervisor.lock`) so duplicate supervisors can never spawn.
-- On macOS, `ensure_supervisor_running()` automatically wraps `zama watch` with `caffeinate -is` so the machine never sleeps mid-run (disable with `ZAMA_NO_CAFFEINATE=1`).
-- Every 5s, `Supervisor.tick()` restarts crashed workers with exponential backoff, enforces the scoped Lean RSS/time guard (`240s`), and runs `recover_stuck_state()` (clearing stale `.git/index.lock` >60s, killing hung `tools/pnp.sh` >420s and runaway solvers >240s).
-- Monitor anytime without interrupting the run: `./zama ui` (or `./zama ui --snapshot`).
-- Pause without killing: `./zama stealth on` / `./zama stealth off`.
-- Stop cleanly: `./zama stop`.
+Open `./zama ship --submit` in a normal terminal and press `a`. The supervisor keeps running after you quit the TUI:
+- One supervisor per checkout (`flock` on `runs/.supervisor.lock`); `caffeinate -is` on macOS (`ZAMA_NO_CAFFEINATE=1` disables it).
+- Every 5 s, `Supervisor.tick()` restarts crashed workers with backoff, enforces the scoped Lean RSS/time guard and clears stale `.git/index.lock` (>60 s) and hung `tools/pnp.sh` (>420 s).
+- Watch it: `./zama ui` (or `--snapshot`). Pause: `./zama stealth on|off`. Stop: `./zama stop` or `k`.
 
-### Option B: Persistent OS Service (`launchd` on macOS / `systemd` on Linux)
-- **macOS**: `./templates/overnight/install-launchd.sh` (installs `local.zama-ship` with `caffeinate -is` + `KeepAlive` + `ThrottleInterval=60`). Remove with `uninstall-launchd.sh`.
-- **Linux**: Install `templates/overnight/zama-ship.service` under `~/.config/systemd/user/`.
-
-### Option C: Zero-Token Overnight Guardian (`night_watch.sh`)
-```bash
-# Optional: wake an AI CLI ONLY on unrecoverable stalls or zero-day waves (max once per 20 min)
-ZAMA_NIGHT_AGENT_CMD='claude -p --model opus --effort medium' ./templates/overnight/night_watch.sh
-```
-Without `ZAMA_NIGHT_AGENT_CMD`, `night_watch.sh` runs at **0 tokens** as an extra mechanical safety net.
+Zama has no service, timer or watchdog that starts it. `zama watch` exits with code 3 unless the TUI launched it.

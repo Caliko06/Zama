@@ -18,7 +18,7 @@ When a new wave drops and rivals open the first 2 PRs:
 
 ## 3. macOS Performance Gotcha: Never Launch Lean From an Agent/Background QoS Shell
 - On Apple Silicon (macOS), processes spawned from background/agent shells can inherit `nice 5` / Background QoS and get pinned to E-cores, making Lean 4 kernel checks run **5× slower**.
-- Always run production `zama ship --submit --detach` from a normal interactive terminal or a `launchd` LaunchAgent (`templates/overnight/install-launchd.sh`).
+- Start production from the TUI in a normal interactive terminal (`./zama ship --submit`, then `a`). That is also the only way Zama starts.
 
 ## 4. `prelint_lean` Comment Gotcha
 - `pequalnp`'s linter scans the entire file — **including comments** — for forbidden tokens (`sorry`, `native_decide`, misplaced `import`). Never mention those literal keywords even inside Lean `--` comments in your templates.

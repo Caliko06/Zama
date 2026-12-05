@@ -128,6 +128,23 @@ def run_cgp_1not(T: int, K: int, tlim: float):
     return gates, out_w, "cgp6_1not"
 
 
+def run_cgp_mono(T: int, K: int, tlim: float):
+    exe = os.path.join(RA, "cgp6_mono")
+    if not os.path.exists(exe):
+        return None
+    threads = os.environ.get("FOUD6UB_THREADS", "8")
+    p = subprocess.run([exe, str(T), str(K), f"{max(0.5, tlim):.1f}", threads],
+                       capture_output=True, text=True, timeout=int(tlim) + 15)
+    if p.returncode != 0 or not p.stdout.strip():
+        return None
+    toks = p.stdout.strip().split()
+    n = int(toks[0])
+    if len(toks) < 1 + 3 * n:
+        return None
+    raw = [[int(toks[1 + 3 * i]), int(toks[2 + 3 * i]), int(toks[3 + 3 * i])] for i in range(n)]
+    return norm_gates(raw), 11 + n, "cgp6_mono"
+
+
 def run_cgp_anynot(T: int, K: int, tlim: float):
     exe = os.path.join(RA, "cgp6_anynot")
     if not os.path.exists(exe):
@@ -181,21 +198,34 @@ def main() -> int:
         print(f"FAIL impossible K={K} <= proved LB {res[1]} ({res[2]}) in {time.time() - t0:.2f}s", file=sys.stderr)
         return 3
     if res is None:
+        sys.path.insert(0, HERE)
+        import ub6sat
         if mono:
-            sys.path.insert(0, HERE)
-            import ub6sat
-            gs = ub6sat.m1_solve(T, K, tlim, None, None)
-            if gs is not None:
-                res = (gs, 11 + len(gs), "ub6sat:m1")
+            res = run_cgp_mono(T, K, min(tlim, 12.0))  # 8-thread bit-parallel monotone CGP first, SAT fallback
+            if res is None:
+                gs = ub6sat.m1_solve(T, K, max(2.0, tlim - (time.time() - t0)), None, None)
+                if gs is not None:
+                    res = (gs, 11 + len(gs), "ub6sat:m1")
+                else:
+                    rem = max(3.0, tlim - (time.time() - t0))
+                    gs = ub6sat.solve(T, K, 0, rem, jobs=4)
+                    if gs is not None:
+                        res = (gs, 11 + len(gs), "ub6sat:0")
         elif max_not == 1:
-            res = run_cgp_1not(T, K, tlim)
+            res = run_cgp_1not(T, K, min(tlim, 12.0))
+            if res is None:
+                rem = max(3.0, tlim - (time.time() - t0))
+                gs = ub6sat.solve(T, K, 1, rem, jobs=4)
+                if gs is not None:
+                    res = (gs, 11 + len(gs), "ub6sat:1")
         else:
-            res = run_cgp_anynot(T, K, tlim)
+            res = run_cgp_anynot(T, K, min(tlim, 12.0))
             if res is None and max_not is None:
-                # Fallback to 1-not CGP if anynot binary missing or failed
-                rem = max(2.0, tlim - (time.time() - t0))
-                if rem >= 2.0:
-                    res = run_cgp_1not(T, K, min(rem, 10.0))
+                rem = max(3.0, tlim - (time.time() - t0))
+                if rem >= 3.0:
+                    gs = ub6sat.solve(T, K, -1, rem, jobs=4)
+                    if gs is not None:
+                        res = (gs, 11 + len(gs), "ub6sat:any")
 
     if res is None:
         print(f"FAIL no witness <= {K} (mono={mono}, max_not={max_not}) in {time.time() - t0:.1f}s", file=sys.stderr)

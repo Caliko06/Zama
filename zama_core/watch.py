@@ -11,7 +11,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from .config import Config
 from .race import EventLog
@@ -419,6 +419,25 @@ def is_supervisor_running(cfg: Config) -> bool:
         fp.close()
 
 
+START_OPTS = "start_opts.json"
+
+
+def save_start_opts(cfg: Config, **opts: Any) -> None:
+    """Remember the options `zama ship` was opened with; the TUI's start key uses them."""
+    cfg.runs_dir.mkdir(parents=True, exist_ok=True)
+    (cfg.runs_dir / START_OPTS).write_text(json.dumps(opts), encoding="utf-8")
+
+
+def start_from_tui(cfg: Config) -> bool:
+    """The only way Zama starts working: a keypress inside the TUI. Returns True if newly started."""
+    try:
+        opts = json.loads((cfg.runs_dir / START_OPTS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        opts = {}
+    keep = {"workers", "lean_slots", "submit_slots", "submit", "enable_autoprobe", "enable_distill"}
+    return ensure_supervisor_running(cfg, **{k: v for k, v in opts.items() if k in keep})
+
+
 def ensure_supervisor_running(
     cfg: Config,
     *,
@@ -458,6 +477,7 @@ def ensure_supervisor_running(
     subprocess.Popen(
         cmd,
         cwd=str(cfg.root),
+        env={**os.environ, "ZAMA_ARMED": "1"},  # `zama watch` refuses to run without it
         stdin=subprocess.DEVNULL,
         stdout=log_f,
         stderr=subprocess.STDOUT,

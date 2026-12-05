@@ -82,7 +82,7 @@ def compute_verbatim_status(
     """Return (STATE_CODE, verbatim_human_reason) derived from live evidence."""
     now = now_ts if now_ts is not None else time.time()
     if not supervisor_up:
-        return ("OFFLINE", "Supervisor stopped (press a to start)")
+        return ("OFFLINE", "OFF: nothing runs. Press a here to start; it starts no other way")
     if sleeping:
         return ("SLEEPING", "Paused by user in sleep mode (press s to wake)")
 

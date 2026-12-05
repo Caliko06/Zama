@@ -2,11 +2,11 @@
   "name": "foud6ub",
   "family": "L-meta-6x6-ub",
   "description": "6x6 upper bound child units (one NOT, unrestricted NOT, monotone): cert6 cache, then CGP (cgp6_1not / cgp6_anynot) or kissat (monotone)",
-  "match_regex": "(?:Find a circuit of at most \\d+ gates for six-by-six table \\d+ with (?:at most one NOT gate|unrestricted NOT gates|monotone AND/OR gates)|Find a \\d+-gate fan-in-two circuit with at most one NOT for 6x6 matrix \\d+)",
+  "match_regex": "(?:Find a circuit of at most \\d+ gates for six-by-six table \\d+ with (?:at most one NOT gate|unrestricted NOT gates|monotone AND/OR gates)|Find a \\d+-gate fan-in-two circuit with at most one NOT for 6x6 matrix \\d+|Six-by-six table \\d+ has a (?:monotone )?fan-in-two (?:with at most one NOT )?circuit with at most \\d+ gates on one active row and one active column)",
   "build": [
     "sh",
     "-c",
-    "c++ -O3 -std=c++17 -pthread ra/cgp6_1not.cpp -o ra/cgp6_1not && c++ -O3 -std=c++17 -pthread ra/cgp6_anynot.cpp -o ra/cgp6_anynot"
+    "c++ -O3 -std=c++17 -pthread ra/cgp6_1not.cpp -o ra/cgp6_1not && c++ -O3 -std=c++17 -pthread ra/cgp6_anynot.cpp -o ra/cgp6_anynot && c++ -O3 -std=c++17 -pthread ra/cgp6_mono.cpp -o ra/cgp6_mono"
   ],
   "command": [
     "python3",

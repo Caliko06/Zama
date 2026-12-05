@@ -1,0 +1,39 @@
+{
+ "updated_at": "2026-12-03T12:44:46.432Z",
+ "gaps": [
+  {
+   "id": "L-meta-135796",
+   "title": "Six-by-six table 13111227907 has a monotone fan-in-two circuit with at most 19 gates on one active row and one active column",
+   "statement": "(\u2203 C : PEqualNP.CircuitLowerBounds.Circuit,\n  PEqualNP.MetaComplexity.Monotone2 C \u2227\n  PEqualNP.MetaComplexity.NestedCover.ReadsBack 12 C \u2227\n  C.size \u2264 19 \u2227\n  PEqualNP.Represents.Represents (fun (i : Fin 6) (j : Fin 6) => Nat.testBit 13111227907 (6 * i.val + j.val)) C)",
+   "file": "lean/PEqualNP/Outside/L_meta_135796.lean",
+   "module": "PEqualNP.Outside.L_meta_135796",
+   "imports": [
+    "PEqualNP.Defs",
+    "PEqualNP.Defs.CircuitLowerBounds",
+    "PEqualNP.Defs.MetaComplexityLgpMono",
+    "PEqualNP.Defs.NestedCoverCircuit",
+    "PEqualNP.Defs.Represents"
+   ],
+   "unlocks": "A witness lowers the monotone fan-in-two upper bound for this table from 20 to 19 gates.",
+   "context": "Use six row inputs and six column inputs. With only row i and column j active, return bit 6i+j of 13111227907, counting rows, columns and bits from zero. Use at most 19 gates. Each gate reads at most two inputs or earlier gate wires. Use only AND or OR gates.",
+   "dead": [],
+   "weight": 100,
+   "parallel": 1,
+   "lane": "main",
+   "depth": 0,
+   "find": true,
+   "takes_cuts": false,
+   "sketch": "The row masks are 3, 24, 23, 31, 13, 12, with column zero in the low bit. Look for shared row and column tests. Verify the circuit on all 36 promised inputs and check its backward wire indices and gate count.",
+   "pr_open": 0,
+   "pr_numbers": [],
+   "answer_known": false,
+   "level": "hard",
+   "held_now": true,
+   "holders_now": 1,
+   "offerable_now": false,
+   "posted_at": "2026-12-03T12:41:27.906Z"
+  }
+ ],
+ "checked": [],
+ "withdrawn": {}
+}

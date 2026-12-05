@@ -207,3 +207,19 @@ Covers `¬ HasCircuitSize 6 ... N` and the prove-form twin `∀ t, HasCircuitSiz
 
 ### Not verified: `solvers/_wip/`
 `c4eng_split` (N>=17 split: Lean aborted at 6.0-6.7 GB on N=18 and N=19), `misrup_v2` (Lean `rewrite` failure on two rows outside its normal domain), `foud6split`, `foud6nb`, `foud6_anynot_split` (prove K=12-13 on value-14/15 rows, find no witness), `mod4hull` (no real row). Each folder's README has the exact failure. Nothing in `_wip/` is loaded by the registry.
+
+## Parity with Shipping (checked 2026-12-05)
+
+Shipping, the private pipeline these solvers came from, schedules 40 families. Every family title was matched against
+53,769 unit titles seen on the board and the `match_regex` of each Zama solver.
+
+- **Covered:** 38 of 40, including the two fixed in 1.6.0. `notcover6` now matches the newer title "Six-bit table ...
+  is not the union of at most K possibly overlapping axis-aligned subcubes" (381 seen titles; L-lib-6298: proof in
+  0.04 s, Lean 9.3 s on the Air). `foud6ub` now covers the monotone one-row/one-column variant with
+  `ra/cgp6_mono` (L-meta-135796: 19 gates in 0.02 s, Lean 3.0 s). Both rows are in `tests/fixtures/`.
+- **Scheduling variants, not separate solvers:** `value7slow`, `inc7slow`, `sixrowl_hi`, `foud6_2not`, `foud6_anynot`,
+  `foud6_anynot_hi`, `foud6nb` and `foud6_anynot_split` are Shipping configs (time caps, NOT limits, worker counts) on
+  generators Zama already has as `value7`, `inc7`, `sixl` and `foud6`. The `foud6` HARD lanes were stopped in Shipping
+  on 2026-12-03: the Lean kernel cost per refutation node is the wall (see `FOUD6_FRONTIER.md`).
+- **Not covered, same status as in Shipping:** `mod4hull` (in `_wip/`, no real row was ever fetched, so it never ran
+  in either) and `child6lb` (a `refutec6` config whose titles never appeared on the board).

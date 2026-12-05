@@ -1,6 +1,6 @@
 # race/: the L-lib first-PR lane & parallel fast-blaster (reference copy)
 
-Synced 2026-12-03 from `pequalnp-auto/pipeline` (1:1 parity for `fastpr.py`, `llmprove.py`, and `fastblast.py`). These files expect that layout (`llm_q/`, `~/pnp-slots/s3/lean` or canonical `~/pnp-cal/lean`, `gh auth`, the `Caliko06` fork); they do not run from this folder as is.
+Synced 2026-12-05 (fastpr, llmprove) and 2026-12-03 from `pequalnp-auto/pipeline` (1:1 parity for `fastpr.py`, `llmprove.py`, and `fastblast.py`). These files expect that layout (`llm_q/`, `~/pnp-slots/s3/lean` or canonical `~/pnp-cal/lean`, `gh auth`, the `Caliko06` fork); they do not run from this folder as is.
 
 ## 2026-12-03 upgrades synced here
 - **`fastblast.py`:** Reusable parallel Air/Mini wave blaster (`python3 fastblast.py <family> [--limit N] [--workers W] [--where air|mini] [--order pts|asc|desc] [--dry-run]`), using REST open-PR snapshot + direct `lean -j 1 -M 4500` + `fastpr.open_pr()` + `families.load_auto_families()`.
@@ -9,7 +9,7 @@ Synced 2026-12-03 from `pequalnp-auto/pipeline` (1:1 parity for `fastpr.py`, `ll
 
 ## 2026-12-03 evening sync
 - **`predict_next.py`:** four-signal next-wave radar (new core Lean lemmas, staged desk units, stalled twin waves, parameter frontiers); marks each predicted wave READY_SOLVER or NEEDS_PRE_SOLVER against `families.py`.
-- **`autostealth.py`:** once the batch is drained (empty inbox, no generators, no PR for 6 min, 8 min grace) it switches the pipeline to stealth: 0% CPU/API until a wave of 8+ units appears.
+- **`autostealth.py`:** once the batch is drained (empty inbox, no generators, no PR for 6 min, 8 min grace) it switches the pipeline to stealth (0% CPU/API). It never switches it back on: only the operator does, from the TUI.
 - **`families.py`:** Shipping's family registry (40 families) that `fastblast.py` and `predict_next.py` import; `PNP_SOL` points it at the generators directory.
 - **`llmprove.py` / `fastblast.py`:** honour a `SLEEPING` file; the second Mac is `PNP_AIR_HOST` (ssh host or `~/.ssh/config` alias), no hardcoded address.
 

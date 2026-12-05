@@ -64,19 +64,21 @@ Details, failure modes and debug commands: [docs/ARCHITECTURE.md](docs/ARCHITECT
    ```bash
    make verify-fixture
    ```
-4. **Launch the full autonomous stack in one command:**
+4. **Open Shipping, then start it by hand:**
    ```bash
-   ./zama ship                  # dry-run + live TUI (verifies locally, no PRs)
-   ./zama ship --submit         # live autonomous mode (verifies + opens PRs)
-   ./zama ship --submit --detach # unattended overnight mode (auto-caffeinate on macOS)
+   ./zama ship                  # prepare + live TUI, switched OFF (dry-run: verifies locally, no PRs)
+   ./zama ship --submit         # same, but once started it opens PRs
    ```
+   Nothing runs until you press `a` inside the TUI. After that the supervisor keeps running when you quit
+   the TUI, until `./zama stop` or `k`. There is no other way to start it: no service, no timer, no flag.
 5. **Control or inspect anytime:**
    ```bash
    ./zama ui                    # attach live terminal dashboard (or --snapshot)
    ./zama stealth on|off        # pause/resume proving while monitors stay active
    ./zama vigia --once          # check board status and new waves
    ./zama fleet                 # check single-machine vs multi-node SSH fleet
-   ./zama stop                  # stop detached supervisor cleanly
+   ./zama prepare               # get ready (preflight, solver builds) and print ON/OFF; starts nothing
+   ./zama stop                  # stop the supervisor cleanly
    ```
 
 ---
@@ -153,13 +155,20 @@ Measured on Apple M4 against the pre-refactor SAT (`kissat` + unpatched `gen10`)
 
 ---
 
-## Overnight Unattended Operation
+## Manual Start Only
 
-Zama is built to run unattended all night without babysitting:
+Zama never starts itself. Opening it (`./zama`, `./zama ship`, `make ship`) only prepares: onboarding on first run,
+upstream and handle checks, native solver builds. Work starts when the operator presses `a` inside the TUI.
 
-- **One-command detached mode:** `./zama ship --submit --detach` acquires an exclusive `flock` (`runs/.supervisor.lock`) and automatically wraps `zama watch` with `caffeinate -is` on macOS so your machine never sleeps mid-run.
-- **Built-in mechanical self-healing (`watch.py`):** clears stale `.git/index.lock` files (>60 s with no live `git` process), terminates hung `tools/pnp.sh` (>420 s) or runaway solver subprocesses (>240 s), and enforces a scoped `240 s` Lean guard so Zama never touches unrelated processes.
-- **OS service templates (`templates/overnight/`):** ready-to-install macOS `launchd` agent (`install-launchd.sh`), Linux `systemd` user service (`zama-ship.service`), and zero-token `night_watch.sh` guardian.
+- **Why:** an unattended race client keeps spending CPU and GitHub writes after the race is lost. On 2026-12-03,
+  698 of the 1,880 PRs from our unattended run went out after a rival PR already existed (see
+  [docs/SHIPPING_2026-12-03.md](docs/SHIPPING_2026-12-03.md)).
+- **How it is enforced:** `zama watch` exits with code 3 unless the TUI launched it. Cron jobs, LaunchAgents and
+  coding agents have no terminal, so they cannot start it.
+- **Once started:** one supervisor per checkout (`flock` on `runs/.supervisor.lock`), `caffeinate -is` on macOS, a
+  restart for any crashed worker, a scoped Lean RSS/time guard, and cleanup of stale `.git/index.lock` and hung
+  `pnp.sh`. It keeps running after you quit the TUI.
+- **Upgrading from 1.5 or older:** remove the old LaunchAgent with `./templates/overnight/uninstall-launchd.sh`.
 
 ---
 
@@ -174,7 +183,6 @@ Zama is built to run unattended all night without babysitting:
 - **[All 14 Lean 4 Proof Templates (`templates/lean/`)](templates/lean/INDEX.md):** Complete dump of verified Lean 4 proof engines (`lowu_engine`, `v6front_head`, `foud6*`, `six1not*`, `six_livel`, `one_livel`, `onerow_live`, `oneside_p4`, `andcount`).
 - **[Reference C++ Engines (`templates/engines/`)](templates/engines/INDEX.md):** Additional standalone C++17 searchers (`cgp6_1not`, `ge_nopt`, `minc6`, `minc6p`, `minc6p2`).
 - **[Solver Skeleton (`templates/solver_skeleton/`)](templates/solver_skeleton/):** Copy-and-adapt starter (`solver.json`, `solve.py`, `template.lean`) so you never write a solver from scratch.
-- **[Overnight Templates (`templates/overnight/`)](templates/overnight/):** macOS `launchd`, Linux `systemd`, and `night_watch.sh`.
 - **[Verifiable Research Ledger & Wave Catalog (`ledger/`)](ledger/README.md):** Exported SHA-256 `receipts.jsonl`, 55 observed waves (`waves.json`), and 212 `pequalnp.com` statement shapes (`shapes.json`).
 
 ---

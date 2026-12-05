@@ -4,7 +4,7 @@ AIR_TARGET ?= $(shell awk -F= '/^ZAMA_FLEET=/{v=$$2; n=split(v,a,","); for(i=1;i
 SSH_KEY ?= $(shell awk -F= '/^ZAMA_SSH_KEY=/{print $$2; exit}' .env 2>/dev/null)
 SSH_OPTS := $(if $(strip $(SSH_KEY)),-i $(SSH_KEY),)
 
-.PHONY: help init build tui test bench doctor solvers verify verify-fixture status flush-dry install-overnight sync-air ui ship clean
+.PHONY: help init build tui test bench doctor solvers verify verify-fixture status flush-dry sync-air ui ship clean
 
 help:
 	@echo "Zama targets:"
@@ -18,10 +18,9 @@ help:
 	@echo "  make verify-fixture     Run local Lean check on tests/fixtures/sample_value6.json"
 	@echo "  make status             Print one-shot live dashboard snapshot (non-interactive)"
 	@echo "  make flush-dry          Preview locally staged HARD backlog units without submitting"
-	@echo "  make install-overnight  Install & start macOS LaunchAgent (local.zama-ship)"
 	@echo "  make sync-air           Rsync Zama code & solvers to remote Air host (AIR_TARGET)"
 	@echo "  make ui                 Open live terminal dashboard"
-	@echo "  make ship               Launch full stack (dry-run; use './zama ship --submit' to submit)"
+	@echo "  make ship               Open Shipping switched OFF (dry-run); press a in the TUI to start"
 	@echo "  make clean              Remove build binaries and local runtime artifacts"
 
 init:
@@ -79,13 +78,6 @@ status:
 
 flush-dry:
 	$(PYTHON) ./zama flush --dry-run
-
-install-overnight:
-	@if [ "$$(uname -s)" = "Darwin" ]; then \
-		./templates/overnight/install-launchd.sh; \
-	else \
-		echo "Non-macOS host detected. Install templates/overnight/zama-ship.service with systemd --user."; \
-	fi
 
 sync-air:
 	@target="$(or $(strip $(AIR_TARGET)),air)"; \

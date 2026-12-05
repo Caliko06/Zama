@@ -176,10 +176,11 @@ def build(T, p, q, m, max_not):
         nots = [g[3][2] for g in gates if g[3][2]]
         if max_not == 0:
             cl.extend([[-z] for z in nots])
-        else:
-            assert max_not == 1
+        elif max_not == 1:
             for a in range(len(nots)):
                 for b in range(a): cl.append([-nots[a], -nots[b]])
+        elif max_not > 1:
+            raise ValueError("max_not > 1 is not encoded; use -1 for unrestricted NOTs")
     return f, wires, gates, nrow, npure
 
 

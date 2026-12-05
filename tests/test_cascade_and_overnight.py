@@ -65,11 +65,7 @@ class TestCascadeAndOvernight(unittest.TestCase):
         for rel in (
             "docs/PLAYBOOK.md",
             "docs/RULES.md",
-            "templates/overnight/local.zama-ship.plist",
-            "templates/overnight/install-launchd.sh",
             "templates/overnight/uninstall-launchd.sh",
-            "templates/overnight/zama-ship.service",
-            "templates/overnight/night_watch.sh",
         ):
             self.assertTrue((ROOT / rel).is_file(), f"Missing {rel}")
 

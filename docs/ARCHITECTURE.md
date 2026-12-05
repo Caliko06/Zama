@@ -87,7 +87,7 @@ Every step writes a structured event to `runs/events.jsonl` and a receipt to `le
 
 ## 4. Decisions (and why)
 
-1. **launchd on macOS, not a background shell.** Background/agent shells inherit Background QoS and land on E-cores: Lean checks run ~5x slower. `templates/overnight/local.zama-ship.plist` + `caffeinate -is` keeps P-cores and no sleep. Never `pkill` the wrapper (launchd SIGTERMs the whole group).
+1. **Started by hand from the TUI, never by a service or an agent.** Agent shells inherit Background QoS and land on E-cores (Lean checks ~5x slower); a supervisor started from the TUI in an interactive terminal keeps P-cores, and `caffeinate -is` prevents sleep. `zama watch` refuses to run unless the TUI launched it (`ZAMA_ARMED=1`), so nothing wakes it overnight.
 2. **Single board fetcher.** Independent pollers tripped HTTP 429 (`address_per_minute`) and blocked `pnp.sh next`. Only `race.py` polls; others read the cache.
 3. **Base64 payloads over muxed SSH (`zama_core/fleet.py`).** No shell quoting, no `scp`, one persistent `ControlMaster` per node.
 4. **Staging old HARD units.** Backlog must not occupy lanes needed by fresh waves; it is verified locally and burst-flushed later.

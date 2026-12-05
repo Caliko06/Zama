@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zama"
-version = "1.5.0"
+version = "1.6.0"
 description = "Autonomous Lean 4 proof engine & PR autopilot for pequalnp.com (P vs NP): fast C/C++20 circuit solvers (0 tokens), Lean 4 templates, overnight self-healing & optional AI fallback"
 readme = "README.md"
 license = { file = "LICENSE" }

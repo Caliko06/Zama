@@ -17,7 +17,8 @@ Q = f"{HERE}/llm_q"; OUT = f"{HERE}/out/llmprove"; DONE = f"{HERE}/llmprove.done
 INBOX = os.path.expanduser("~/pnp-work2/.pnp/race/inbox"); SLOT = os.path.expanduser("~/pnp-slots/s3/lean")
 DESK = "https://pequalnp.com/desk"; REPO = "open-goat/pequalnp-proofs"; US = "Caliko06"
 ROUNDS = int(os.environ.get("LLM_ROUNDS", "4"))
-BACKENDS = [os.path.expanduser(p.split(":", 1)[-1].strip()) for p in os.environ.get("LLM_BACKENDS", "").split(",") if p.strip()]
+BACKENDS = [os.path.expanduser(p.split(":", 1)[-1].strip()) for p in os.environ.get("LLM_BACKENDS", "").split(",") if p.strip()] or ["codex"]   # codex: 12-05 bench, L-lib-24475 Lean-verified in 23 s (rival 466 s)
+CODEX_CWD = tempfile.mkdtemp(prefix="llm_codex_")   # empty dir: the agent CLI has nothing to read or edit
 MODEL = os.environ.get("LLM_MODEL", "opus")
 GENERIC = ["decide +kernel", "decide", "dsimp only; decide +kernel", "constructor <;> decide +kernel", "intros; decide +kernel", "simp", "norm_num", "omega", "rfl"]
 LIMIT = re.compile(r"usage limit|rate limit|limit reached|quota|credit balance", re.I)
@@ -91,6 +92,42 @@ def rival_pr(u):
         return False if (rest_ok and time.time() - _open_cache["at"] < 10.0) else True
     return any(n.get("title") == u and n.get("state") != "CLOSED" and (n.get("author") or {}).get("login") != US for n in nodes)
 
+def rival_prs(u):
+    """Others' PRs on u as [(number, state)], via GraphQL search; None when the search fails."""
+    try:
+        s, d = fastpr.api("POST", "graphql", {"query": f'{{search(query:"repo:{REPO} is:pr {u} in:title",type:ISSUE,first:20){{nodes{{... on PullRequest{{number title state author{{login}}}}}}}}}}'})
+        if s != 200: return None
+        return [(n["number"], n["state"]) for n in d["data"]["search"]["nodes"] if n.get("title") == u and (n.get("author") or {}).get("login") != US]
+    except Exception: return None
+
+INVALID = {}   # rival PR number -> True when Lean rejects its file
+def rival_invalid(n, max_lines=200):
+    """True only when the rival's single file is small (<= 200 lines: the check must cost less than the unit) and Lean
+    rejects it with a real error (not a timeout or memory cap). 12-05: 70 of 87 hard ∀ rival files were `decide +kernel` on unbounded ∀."""
+    if n in INVALID: return INVALID[n]
+    s, fs = fastpr.api("GET", f"repos/{REPO}/pulls/{n}/files")
+    lines = [l[1:] for l in ((fs[0].get("patch") or "") if s == 200 and isinstance(fs, list) and len(fs) == 1 else "").splitlines() if l.startswith("+")]
+    if not lines or len(lines) > max_lines: return False   # too big to check for what the unit is worth: treat as valid
+    res = lean_air("\n".join(lines) + "\n", f"rv{n}")
+    INVALID[n] = bool(res) and not res[0] and "error" in res[1] and not re.search(r"memory|timeout|deterministic", res[1], re.I)
+    return INVALID[n]
+
+def hard_exception(u, g):
+    """OWNER 2026-12-05 ("solo en las hard o las que no nos cueste más el caldo que las albóndigas"): a rival PR that provably
+    fails Lean does not stop us. Hard units: rival files up to 1000 lines are checked; any other unit only when the rival file is
+    cheap to check (<= 200 lines). Returns those rival PR numbers, or None (= drop) when a rival PR is merged or may be valid."""
+    cap = 1000 if g.get("level") == "hard" else 200
+    prs = rival_prs(u)
+    if not prs or any(st == "MERGED" for _, st in prs): return None
+    opn = [n for n, st in prs if st == "OPEN"]
+    return frozenset(opn) if opn and all(rival_invalid(n, cap) for n in opn) else None
+
+def rival_beyond(u, known):
+    """The gate: with no known-invalid rivals it is rival_pr; otherwise any rival PR outside `known` (or merged) stops us."""
+    if not known: return rival_pr(u)
+    prs = rival_prs(u)
+    return prs is None or any(st == "MERGED" or (st == "OPEN" and n not in known) for n, st in prs)
+
 def row(u):
     g = next((g for g in curl(f"row?gap={u}").get("gaps", []) if g.get("id") == u), None)
     if g and isinstance(g.get("imports"), str): g["imports"] = json.loads(g["imports"].replace("'", '"'))
@@ -103,7 +140,7 @@ AIRH = os.environ.get("PNP_AIR_HOST", "air")  # ssh host or ~/.ssh/config alias 
 AIRK = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto",
         "-o", "ControlPath=/tmp/pnp_air_mux_%C", "-o", "ControlPersist=600", "-i", os.path.expanduser("~/.ssh/id_air")]
 AIR_SLOTS = threading.Semaphore(int(os.environ.get("LLM_AIR_SLOTS", "6")))
-LEAN_MEM_MB = int(os.environ.get("LLM_LEAN_MEM_MB", "4500"))
+LEAN_MEM_MB = int(os.environ.get("LLM_LEAN_MEM_MB", "6000"))   # 4500 fails "excessive memory consumption" on files that import Mathlib (12-05, Air)
 _env_lock = threading.Lock(); _air_env = {"at": 0.0, "bin": "", "path": ""}; _mini_env = {"at": 0.0, "bin": "", "path": ""}
 
 def _get_air_env():
@@ -165,9 +202,21 @@ def lean(src, name):
     ok = p.returncode == 0 and "error" not in out and "sorry" not in out
     return ok, out[-3000:]
 
+CODEX_SLOTS = threading.Semaphore(4)
+def codex(prompt):
+    with CODEX_SLOTS, tempfile.NamedTemporaryFile("r", suffix=".txt") as f:
+        p = subprocess.run(["codex", "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", CODEX_CWD,
+                            "--output-last-message", f.name, "-"], input=prompt, capture_output=True, text=True, timeout=300, cwd=CODEX_CWD)
+        return open(f.name).read() or None, p
+
 def claude(prompt):
     for cfg in BACKENDS:
         if cool.get(cfg, 0) > time.time(): continue
+        if cfg == "codex":
+            try: txt, p = codex(prompt)
+            except subprocess.TimeoutExpired: return None
+            if txt: return txt
+            cool[cfg] = time.time() + 300; log("BACKEND_COOL", "codex", ((p.stdout or "") + (p.stderr or "")).strip()[-120:].replace("\n", " ")); continue
         try:
             p = subprocess.run(["claude", "-p", "--model", MODEL, "--output-format", "text", "--no-session-persistence", "--tools", ""],
                                cwd="/tmp", env={**os.environ, "CLAUDE_CONFIG_DIR": cfg}, input=prompt, capture_output=True, text=True, timeout=600)
@@ -256,18 +305,18 @@ def verify_or_close(u, n, g, src):
     if ok: return log(u, "PR_VERIFIED", f"#{n}", where)
     log(u, "PR_CLOSED_BAD", f"#{n}", where, fastpr.close_pr(n, "local Lean check failed"), err.strip().splitlines()[0][:100] if err.strip() else "")
 
-SENT = set(); RETRYABLE = set()
-def finish(u, g, src, how, lease, compiled=False):
+SENT = set(); RETRYABLE = set(); RIVAL_HELD = set()   # RIVAL_HELD: a rival leased it, so its PR opens first
+def finish(u, g, src, how, lease, compiled=False, known=frozenset()):
     SENT.add(u)   # leased: the PR or the inbox now owns the lease
     t0 = time.time()
     try:   # fast path: the PR straight through the GitHub API (~4 s) instead of ahead's pnp.sh submit (55-65 s)
         n = fastpr.open_pr(u, g.get("file") or f"lean/PEqualNP/Outside/{g['module'].rsplit('.', 1)[-1]}.lean", src,
-                           (lease or {}).get("lease", {}).get("id"), gate=lambda: rival_pr(u))   # rival check right before the pull
+                           (lease or {}).get("lease", {}).get("id"), gate=lambda: rival_beyond(u, known), prio=0 if u in RIVAL_HELD else 1, allow=known)
         if n is None: return log(u, "DROP_RIVAL_BEFORE_SEND", how)
         pa = g.get("posted_at") or ""   # posted -> PR is the number the race is decided on
         age = (time.time() - (time.mktime(time.strptime(pa[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone)) if pa else -1
         log(u, "FAST_PR", f"#{n}", how, "leased" if (isinstance(lease, dict) and isinstance(lease.get("lease"), dict)) else "unleased",
-            f"api={time.time()-t0:.1f}s", f"age={age:.0f}s")
+            f"api={time.time()-t0:.1f}s", f"age={age:.0f}s", fastpr.TIMING.pop(u, ""))
         if not compiled: threading.Thread(target=verify_or_close, args=(u, n, g, src), daemon=True).start()
         return
     except Exception as e:
@@ -297,20 +346,24 @@ def work(u, lease=None):
         if g["statement"].lstrip().startswith("let ") and "∀" not in g["statement"] and "∃" not in g["statement"]:
             # Fast path: skip redundant start rival_pr (open_pr runs rival_pr in parallel with put_file right before POST pulls).
             return finish(u, g, f"{head}\ntheorem {g['module']} :\n{body} := by\n  decide +kernel\n", f"direct decide +kernel {time.time()-t0:.0f}s", lease)
-        if rival_pr(u): return log(u, "DROP_RIVAL_AT_START")
+        known = frozenset()
+        if rival_pr(u):
+            known = hard_exception(u, g)
+            if not known: return log(u, "DROP_RIVAL_AT_START")
+            log(u, "RIVAL_INVALID", g.get("level"), "rival PRs fail Lean:", ",".join(f"#{n}" for n in sorted(known)))
         bp = match_blueprint(g.get("title", ""))
         if bp:   # zero-shot blueprint transplant from rival's first PR on this wave
             tsrc = transplant_src(g, bp[1])
             if tsrc and lean_any(tsrc, name)[0]:
-                return finish(u, g, tsrc, f"blueprint:{bp[0]} {time.time()-t0:.0f}s", lease, compiled=True)
+                return finish(u, g, tsrc, f"blueprint:{bp[0]} {time.time()-t0:.0f}s", lease, compiled=True, known=known)
         for tac in GENERIC:   # cheap first: the shape half of the rivals use
             src = f"{head}\ntheorem {g['module']} :\n{body} := by\n  {tac}\n"
-            if lean_any(src, name)[0]: return finish(u, g, src, f"tactic:{tac} {time.time()-t0:.0f}s", lease, compiled=True)
+            if lean_any(src, name)[0]: return finish(u, g, src, f"tactic:{tac} {time.time()-t0:.0f}s", lease, compiled=True, known=known)
         if all(cool.get(cfg, 0) > time.time() for cfg in BACKENDS):
             return log(u, "SKIP_NO_LLM", f"{time.time()-t0:.0f}s")
         fb = ""
         for r in range(1, ROUNDS + 1):
-            if rival_pr(u): return log(u, "DROP_RIVAL_MID", f"round {r}")
+            if rival_beyond(u, known): return log(u, "DROP_RIVAL_MID", f"round {r}")
             if lease: curl(f"beat?lease={lease['lease']['id']}", post=True)
             txt = claude(PROMPT.format(imports=", ".join(g.get("imports") or ["PEqualNP.Defs"]), module=g["module"], title=g.get("title", ""),
                                        context=(g.get("context") or "")[:1500], sketch=(g.get("sketch") or "")[:800], statement=g["statement"].strip(), feedback=fb))
@@ -319,7 +372,7 @@ def work(u, lease=None):
             if g["statement"].split()[0] not in src or f"theorem {g['module']}" not in src:
                 fb = "\nYour previous file changed or dropped the theorem statement. Keep it exactly."; continue
             ok, err, _ = lean_any(src, name)
-            if ok: return finish(u, g, src, f"llm round {r} {time.time()-t0:.0f}s", lease, compiled=True)
+            if ok: return finish(u, g, src, f"llm round {r} {time.time()-t0:.0f}s", lease, compiled=True, known=known)
             fb = f"\nYour previous attempt:\n```lean\n{src[:6000]}\n```\nLean errors:\n{err[-2500:]}\nFix it and return the whole file again."
             log(u, "ROUND_FAIL", r, err.strip().splitlines()[0][:100] if err.strip() else "")
         log(u, "GAVE_UP", f"{time.time()-t0:.0f}s")
@@ -359,18 +412,19 @@ def front():
     """Pure warmup lease-first frontrunner: L-lib waves drop in batches at level=warmup. Poll warmup every 2 s (no sleep on
     hit, so a whole batch is grabbed at once). Never enqueue non-L-lib units (which burned 8 GB RAM on dead Claude backends):
     release any non-L-lib lease immediately."""
-    seen_note = set()
+    seen_note = set(); levels = ["warmup", "hard"]   # hard = the ∀ L-lib steps codex proves (12-05: the desk pointed at them)
     while not os.path.exists(f"{HERE}/STOP"):
         if os.path.exists(f"{HERE}/SLEEPING"):
             time.sleep(15); continue
-        d = curl(f"next?handle={US}&another=1&kind=prove&level=warmup&model=claude-opus-5-5")
+        levels.reverse(); level = levels[0]
+        d = curl(f"next?handle={US}&another=1&kind=prove&level={level}&model=claude-opus-5-5")
         g = d.get("gap") or {}
         if isinstance(d.get("lease"), dict) and g.get("id"):
             u = g["id"]
             if u.startswith("L-lib-"):
                 pa = g.get("posted_at") or "1970-01-01T00:00:00"
                 age = time.time() - (time.mktime(time.strptime(pa[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone)
-                log(u, "LEASED_FRONT", "warmup", f"posted {age:.0f}s ago", f"holding={d.get('holding')}/{d.get('capacity')}")
+                log(u, "LEASED_FRONT", level, f"posted {age:.0f}s ago", f"holding={d.get('holding')}/{d.get('capacity')}")
                 with lock:
                     if u in busy or u in done: continue
                     busy.add(u)
@@ -380,7 +434,7 @@ def front():
             continue
         note = str(d.get("note") or d.get("error") or d.get("reason") or "")[:160]
         key = re.sub(r"\d+", "N", note)[:80]
-        if key and key not in seen_note: seen_note.add(key); log("FRONT_NOTE", "warmup", note)
+        if key and key not in seen_note: seen_note.add(key); log("FRONT_NOTE", level, note)
         time.sleep(min(float(d.get("retry_after_s") or 3), 30) if d.get("reason") in ("address_per_minute", "leases_per_address") else 3)
 threading.Thread(target=front, daemon=True).start()
 
@@ -417,12 +471,33 @@ def leasewatch():
                 with lock:
                     if u in busy or u in done: continue
                     busy.add(u)
-                log(u, "LEASE_SNIPE", x.get("handle", "?"), f"since+{age_s:.0f}s")
+                RIVAL_HELD.add(u); log(u, "LEASE_SNIPE", x.get("handle", "?"), f"since+{age_s:.0f}s")
                 FRONT.submit(work, u, None)
         except Exception as ex:
             log("LEASEWATCH_ERR", repr(ex)[:120])
         time.sleep(2)
 threading.Thread(target=leasewatch, daemon=True).start()
+
+def hardsweep():
+    """Feeds work() with L-lib units that already have an open rival PR; work() keeps only HARD ones whose rivals fail Lean."""
+    seen = set()
+    try: todo = [x["id"] for x in json.load(open(os.path.expanduser(os.environ.get("LLM_CORPUS", "~/pequalnp-auto/workstreams/lib_forall/corpus.json"))))]
+    except Exception: todo = []
+    while not os.path.exists(f"{HERE}/STOP"):
+        if os.path.exists(f"{HERE}/SLEEPING"): time.sleep(15); continue
+        if not todo:
+            s, arr = fastpr.api("GET", f"repos/{REPO}/pulls?state=open&per_page=100")
+            todo = [x["title"] for x in (arr if s == 200 and isinstance(arr, list) else []) if (x.get("title") or "").startswith("L-lib-")
+                    and (x.get("user") or {}).get("login") != US and x["title"] not in seen]
+            if not todo: time.sleep(30); continue
+        u = todo.pop(0)
+        if u in seen: continue
+        seen.add(u)
+        with lock:
+            if u in busy or u in done: continue
+            busy.add(u)
+        FRONT.submit(work, u, None); time.sleep(5)
+threading.Thread(target=hardsweep, daemon=True).start()
 
 last_board = 0.0; log("START", f"workers=24", f"air=6", f"model={MODEL}", f"rounds={ROUNDS}")
 while not os.path.exists(f"{HERE}/STOP"):

@@ -3,7 +3,7 @@
 // 90ms diff-rendered frame loop, zero blocking I/O on the render thread,
 // live Mini + Air streaming `ps` process-tree walking, dual `top` panels,
 // `./scoreboard --last 60m`, `./gaprace --last 60m`, staged HARD counter, and human event log.
-// Keys: q quit · s sleep/wake (runs/SLEEPING) · v show/hide noise · c calm (no text effects).
+// Keys: q quit · a start (the only way Zama starts) · k stop · s sleep/wake (runs/SLEEPING) · v show/hide noise · c calm.
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -25,6 +25,18 @@ extern "C" {
     fn tcgetattr(fd: i32, t: *mut Termios) -> i32;
     fn tcsetattr(fd: i32, act: i32, t: *const Termios) -> i32;
     fn ioctl(fd: i32, req: u64, ...) -> i32;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+// ON = the supervisor `zama watch` holds runs/.supervisor.lock with a live pid.
+fn supervisor_pid(runs: &Path) -> Option<i32> {
+    let pid = std::fs::read_to_string(runs.join(".supervisor.lock")).ok()?.trim().parse::<i32>().ok()?;
+    if pid > 0 && unsafe { kill(pid, 0) } == 0 { Some(pid) } else { None }
+}
+// a / k run `zama on` / `zama stop`; stdin stays the TUI's terminal, which `zama on` requires.
+fn zama_cmd(arg: &str) {
+    let py = std::env::var("ZAMA_PY").unwrap_or_else(|_| "python3".into());
+    let root = std::env::var("ZAMA_ROOT").unwrap_or_else(|_| ".".into());
+    let _ = Command::new(py).arg(format!("{root}/zama")).arg(arg).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 fn term_size() -> (usize, usize) {
     let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
@@ -920,7 +932,8 @@ fn main() {
             "open" => format!("{OK}{BLD}DESK OPEN{RST} {G}{off} offerable{RST}"),
             x => format!("{OK}{BLD}DESK OPEN{RST} {G}issuing={x} · {off} offerable{RST}"),
         };
-        let state = if asleep { format!("{AM}{BLD}◐ ASLEEP{RST}") } else { format!("{OK}{BLD}● AWAKE{RST}") };
+        let sup = supervisor_pid(&cfg.runs);
+        let state = if sup.is_none() { format!("{AM}{BLD}○ OFF{RST}") } else if asleep { format!("{AM}{BLD}◐ ASLEEP{RST}") } else { format!("{OK}{BLD}● AWAKE{RST}") };
         let staged_s = if staged_n > 0 { format!("  {AM}{BLD}◆ {staged_n} staged{RST}") } else { String::new() };
         let left = format!(
             " {RB}▍{RST}{W}{BLD}zama{RST}  {G}pequalnp race{RST}   {state}  {desk_s}   {}{staged_s}",
@@ -954,8 +967,10 @@ fn main() {
             count(Role::Check), count(Role::Gen), count(Role::Submit), prs_in(3600, "mini"), prs_in(3600, "air")
         );
         o.push(format!("{}{last} ", pad(&now_s, w.saturating_sub(vis(&last) + 1))));
-        if asleep {
-            o.push(format!("   {AM}stealth mode active (runs/SLEEPING){RST}   {W}s{RST} {G}= wake now{RST}"));
+        match sup {
+            None => o.push(format!("   {AM}{BLD}○ OFF{RST} {G}nothing runs.{RST} {W}a{RST} {G}= start (only from here; it keeps running after you quit){RST}")),
+            Some(pid) if asleep => o.push(format!("   {AM}● ON, paused (runs/SLEEPING){RST} {G}pid {pid}{RST}   {W}s{RST} {G}= resume{RST}   {W}k{RST} {G}= stop{RST}")),
+            Some(_) => {}
         }
         o.push(String::new());
 
@@ -1138,7 +1153,7 @@ fn main() {
 
         while o.len() < hgt.saturating_sub(1) { o.push(String::new()) }
         o.truncate(hgt.saturating_sub(1));
-        o.push(format!("{D} q quit · s sleep/wake · v {} noise · c {} effects · mini every 1s, air every 2s over ssh{RST}", if verbose { "hide" } else { "show" }, if calm { "enable" } else { "disable" }));
+        o.push(format!("{D} q quit · a start · k stop · s sleep/wake · v {} noise · c {} effects · mini every 1s, air every 2s over ssh{RST}", if verbose { "hide" } else { "show" }, if calm { "enable" } else { "disable" }));
 
         let frame_lines: Vec<String> = o.iter().map(|l| fit(l, w) + "\x1b[K").collect();
         if once { println!("{}", frame_lines.join("\n")); break }
@@ -1155,6 +1170,8 @@ fn main() {
             Ok(b'q') | Ok(b'Q') | Ok(3) => break,
             Ok(b'v') | Ok(b'V') => verbose = !verbose,
             Ok(b'c') | Ok(b'C') => calm = !calm,
+            Ok(b'a') | Ok(b'A') => zama_cmd("on"),
+            Ok(b'k') | Ok(b'K') => zama_cmd("stop"),
             Ok(b's') | Ok(b'S') => {
                 if sleep_file.exists() { let _ = std::fs::remove_file(&sleep_file); }
                 else { let _ = std::fs::write(&sleep_file, "1\n"); }

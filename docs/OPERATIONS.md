@@ -2,7 +2,7 @@
 
 Human-operable runbook assuming zero AI services. Every workflow below uses standard shell commands, `make`, and `./zama`.
 
-## 1. Fresh Clone to Overnight Production (5 Commands)
+## 1. Fresh Clone to a Running Supervisor
 
 ```bash
 git clone <zama-repo-url> Zama && cd Zama
@@ -10,10 +10,10 @@ make init && $EDITOR .env        # set PNP_REPO, PNP_HANDLE (and optional ZAMA_S
 make build                       # compile all C/C++20 deterministic solvers
 make doctor && make test         # verify toolchain, upstream pnp.sh, solvers, and unit tests
 make verify                      # optional: same checks from a clean clone of HEAD (catches untracked deps)
-make install-overnight           # macOS launchd (`local.zama-ship`); Linux: see templates/overnight/zama-ship.service
+./zama ship --submit             # opens the TUI switched OFF; press a to start (make ship = dry-run)
 ```
 
-For an interactive foreground run instead of `launchd`: `./zama ship --submit` (or `make ship` for dry-run without submitting PRs).
+Zama starts only from the TUI. `./zama prepare` gets everything ready and prints ON/OFF without starting anything.
 
 ## 2. Daily Monitoring & Debugging
 
@@ -22,27 +22,20 @@ For an interactive foreground run instead of `launchd`: `./zama ship --submit` (
 | One-shot live status (workers, ledger, staged, fleet) | `make status` (or `./zama ui --snapshot`) |
 | Interactive curses dashboard | `make ui` (or `./zama ui`) |
 | Environment, `pnp.sh`, and solver health check | `make doctor` (or `./zama doctor`) |
-| Live `launchd` supervisor log | `tail -f runs/logs/launchd.log` |
+| Live supervisor log | `tail -f runs/logs/supervisor.log` |
 | Structured per-unit JSONL event stream | `tail -f runs/events.jsonl` |
 | Fleet node probe & weights | `./zama fleet` |
 | Ledger totals & recent receipts | `./zama ledger` |
 | Sync updated solvers/code to Air node | `make sync-air` (override with `AIR_TARGET=user@host`) |
 
-Check `launchd` process state on macOS:
-```bash
-launchctl print "gui/$(id -u)/local.zama-ship" | grep -E '^\s*(state|pid|last exit code) ='
-```
+Is it running? `./zama prepare` prints `Zama is ON (supervisor pid N)` or `Zama is OFF`.
 
 ## 3. Pausing, Stopping & Recovering Stuck States
 
-- **Safe pause (keeps `launchd` alive, stops new work)**: `./zama stealth on` (resume with `./zama stealth off`, check with `./zama stealth status`).
+- **Safe pause (supervisor stays up, stops new work)**: `./zama stealth on` (resume with `./zama stealth off`, check with `./zama stealth status`).
 - **Clean stop (kills supervisor + scoped `runs/` Lean procs)**: `./zama stop`.
-- **Never `pkill` the `launchd` wrapper**: macOS SIGTERMs the entire process group, killing in-flight Lean checks and leaving `.git/index.lock`. To restart the LaunchAgent cleanly:
-  ```bash
-  ./zama stop
-  launchctl kickstart -k "gui/$(id -u)/local.zama-ship"
-  ```
-- **Uninstall LaunchAgent**: `./templates/overnight/uninstall-launchd.sh`.
+- **Restart**: `./zama stop`, then open `./zama` and press `a`.
+- **Old LaunchAgent from 1.5 or older**: remove it with `./templates/overnight/uninstall-launchd.sh`.
 - **Stale `.git/index.lock` or hung `pnp.sh`**: `Supervisor.tick()` auto-clears `.git/index.lock` older than 60 s when no `git` process is running, and terminates hung `pnp.sh` (>420 s) or solvers (>240 s). If a slot clone is still dirty after a power loss:
   ```bash
   git -C ~/pnp-slots/s1 checkout -f main && git -C ~/pnp-slots/s1 clean -fd

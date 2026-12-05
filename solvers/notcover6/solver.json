@@ -2,7 +2,7 @@
   "name": "notcover6",
   "family": "L-lib-notcover6",
   "description": "Pigeonhole clique / LP-dual lower bound for 6-bit subcube non-coverability",
-  "match_regex": "(?:It is false that: Six-bit table with low word \\d+ and high word \\d+ has an exact cover|cover\\.card \u2264 \\d+.*Nat\\.testBit \\(\\(\\d+ : Nat\\) \\+ \\(\\d+ : Nat\\) \\* 4294967296\\) \\(code x\\))",
+  "match_regex": "(?:Six-bit table with low word \\d+ and high word \\d+ is not the union of at most \\d+ possibly overlapping axis-aligned subcubes|It is false that: Six-bit table with low word \\d+ and high word \\d+ has an exact cover|cover\\.card ≤ \\d+.*Nat\\.testBit \\(\\(\\d+ : Nat\\) \\+ \\(\\d+ : Nat\\) \\* 4294967296\\) \\(code x\\))",
   "build": [],
   "command": [
     "python3",

@@ -129,7 +129,7 @@ class TestVerbatimStatusAndAlerts(unittest.TestCase):
             frame = _render_ansi_frame(cfg, snap, width=160, height=32, frame=0, show_noise=True, flash_msg="")
             joined = "\n".join(frame)
             self.assertIn("s sleep/wake", joined)
-            self.assertIn("k stop all", joined)
+            self.assertIn("k stop", joined)
             self.assertIn("n wave alerts", joined)
 
 

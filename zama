@@ -71,7 +71,7 @@ from zama_core.upstream import (
     strip_lean_comments,
 )
 from zama_core.vigia import is_stealth, run_vigia, set_stealth
-from zama_core.watch import Supervisor, ensure_supervisor_running, guard_lean_processes, is_supervisor_running, stop_supervisor
+from zama_core.watch import Supervisor, guard_lean_processes, is_supervisor_running, save_start_opts, start_from_tui, stop_supervisor
 
 
 def cmd_init(_args: argparse.Namespace) -> int:
@@ -757,16 +757,13 @@ def _run_native_tui(cfg, *, once: bool = False) -> int | None:
         return None
     env = os.environ.copy()
     env["ZAMA_ROOT"] = str(ROOT)
+    env["ZAMA_PY"] = sys.executable
     cmd = [str(bin_path)] + (["--once"] if once else [])
     return subprocess.run(cmd, env=env).returncode
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
-    if getattr(args, "auto", False) and not args.snapshot:
-        if _preflight_shipping(cfg, submit=getattr(args, "submit", False)) != 0:
-            return 1
-        ensure_supervisor_running(cfg, submit=getattr(args, "submit", False))
     if args.snapshot or not sys.stdout.isatty():
         rc = _run_native_tui(cfg, once=True)
         if rc is not None:
@@ -825,6 +822,9 @@ def cmd_watch(args: argparse.Namespace) -> int:
         killed = guard_lean_processes(args.max_rss_mb, args.max_lean_secs, dry_run=args.dry_run)
         print(f"lean-guard: {len(killed)} processes {'flagged' if args.dry_run else 'terminated'}")
         return 0
+    if os.environ.get("ZAMA_ARMED") != "1":
+        print(MANUAL_ONLY, file=sys.stderr)
+        return 3
     if _preflight_shipping(cfg, submit=args.submit) != 0:
         return 1
     sup = Supervisor(
@@ -854,8 +854,44 @@ def cmd_onboard(args: argparse.Namespace) -> int:
     )
 
 
+MANUAL_ONLY = (
+    "[zama] refused: Zama starts only by hand, from inside the TUI. Open `./zama` and press `a`.\n"
+    "       Nothing was started. (`zama watch` runs only as the child the TUI launches.)"
+)
+
+
+def _state_line(cfg) -> str:
+    if is_supervisor_running(cfg):
+        try:
+            pid = (cfg.runs_dir / ".supervisor.lock").read_text(encoding="utf-8").strip()
+        except OSError:
+            pid = "?"
+        return f"Zama is ON (supervisor pid {pid}). Stop: `./zama stop` or key k in the TUI."
+    return "Zama is OFF: nothing is running. Start: open `./zama` and press a."
+
+
+def cmd_prepare(_args: argparse.Namespace) -> int:
+    """Get ready without starting anything: check upstream + handle, build missing solvers, print the state."""
+    cfg = load_config(ROOT)
+    rc = _preflight_shipping(cfg, submit=False)
+    print(_state_line(cfg))
+    return rc
+
+
+def cmd_on(_args: argparse.Namespace) -> int:
+    """Internal: the native TUI runs this when its start key is pressed. Needs the TUI's terminal."""
+    if not sys.stdin.isatty():
+        print(MANUAL_ONLY, file=sys.stderr)
+        return 3
+    cfg = load_config(ROOT)
+    started = start_from_tui(cfg)
+    print("[zama] started" if started else "[zama] already running")
+    return 0
+
+
 def cmd_ship(args: argparse.Namespace) -> int:
-    """One-command Shipping experience: auto-onboard if unconfigured, else single-instance supervisor + live TUI."""
+    """Open Shipping: prepare (onboarding on first run, preflight, solver builds), then the TUI, switched OFF.
+    Work starts only when the operator presses `a` inside the TUI; it then keeps running after the TUI closes."""
     if not (ROOT / ".env").is_file() and sys.stdin.isatty() and sys.stdout.isatty():
         print("First-time setup detected (.env missing) — launching Zama Onboarding Wizard...\n")
         rc = run_onboard(ROOT)
@@ -864,27 +900,13 @@ def cmd_ship(args: argparse.Namespace) -> int:
     cfg = load_config(ROOT)
     if _preflight_shipping(cfg, submit=args.submit) != 0:
         return 1
-    if args.detach:
-        started = ensure_supervisor_running(
-            cfg,
-            workers=args.workers,
-            lean_slots=args.lean_slots,
-            submit_slots=args.submit_slots,
-            submit=args.submit,
-            enable_autoprobe=not args.no_autoprobe,
-            enable_distill=not args.no_distill,
-        )
-        state = "started" if started else "already running"
-        print(f"Zama Shipping {state} in background (PIDs in {cfg.runs_dir / 'pids.json'}). Run `./zama ui` to watch.")
-        return 0
     if args.snapshot:
         rc = _run_native_tui(cfg, once=True)
         if rc is not None:
             return rc
         print(render_snapshot_text(cfg))
         return 0
-    # Interactive: auto-start single-instance detached supervisor if not running, then attach TUI
-    ensure_supervisor_running(
+    save_start_opts(
         cfg,
         workers=args.workers,
         lean_slots=args.lean_slots,
@@ -898,7 +920,7 @@ def cmd_ship(args: argparse.Namespace) -> int:
         if rc is not None:
             return rc
         return run_tui(cfg, refresh_s=1.0)
-    print(render_snapshot_text(cfg))
+    print(_state_line(cfg))
     return 0
 
 
@@ -1289,8 +1311,6 @@ def main() -> int:
     uip = sub.add_parser("ui", help="Live terminal dashboard (curses TUI or --snapshot)")
     uip.add_argument("--snapshot", action="store_true", help="Print one plain-text frame and exit")
     uip.add_argument("--refresh", type=float, default=1.0, help="TUI refresh interval in seconds")
-    uip.add_argument("--auto", action="store_true", help="Auto-start single-instance supervisor before opening TUI")
-    uip.add_argument("--submit", action="store_true", help="With --auto, enable live PR submission")
     uip.set_defaults(func=cmd_ui)
 
     dp = sub.add_parser("distill", help="Auto-discover unknown board families and synthesize Lean-verified solvers")
@@ -1302,7 +1322,7 @@ def main() -> int:
     dp.add_argument("--ref-lean", help="Optional local reference .lean proof file")
     dp.set_defaults(func=cmd_distill)
 
-    wp = sub.add_parser("watch", help="Supervisor watchdog (keeps race + autoprobe + distill alive + Lean RSS/time guard)")
+    wp = sub.add_parser("watch", help="Supervisor the TUI launches on key a (race + autoprobe + distill + Lean guard); --guard-only runs anywhere")
     wp.add_argument("--workers", type=int, default=4)
     wp.add_argument("--lean-slots", type=int, default=1)
     wp.add_argument("--submit-slots", type=int, default=1)
@@ -1316,7 +1336,7 @@ def main() -> int:
     wp.add_argument("--dry-run", action="store_true", help="With --guard-only, report without killing")
     wp.set_defaults(func=cmd_watch)
 
-    shp = sub.add_parser("ship", aliases=["shipping"], help="Full Shipping mode: race + autoprobe + distill + watchdog + live TUI in 1 command")
+    shp = sub.add_parser("ship", aliases=["shipping"], help="Open Shipping switched OFF: prepare, then the TUI (press a to start race + autoprobe + distill + watchdog)")
     shp.add_argument("--workers", type=int, default=4)
     shp.add_argument("--lean-slots", type=int, default=1)
     shp.add_argument("--submit-slots", type=int, default=1)
@@ -1325,11 +1345,12 @@ def main() -> int:
     shp.add_argument("--no-distill", action="store_true")
     shp.add_argument("--max-rss-mb", type=int, default=13312)
     shp.add_argument("--max-lean-secs", type=int, default=420)
-    shp.add_argument("--detach", action="store_true", help="Start supervised stack in background without opening TUI")
     shp.add_argument("--snapshot", action="store_true", help="Print one snapshot and exit cleanly")
     shp.set_defaults(func=cmd_ship)
 
     sub.add_parser("stop", help="Gracefully stop the background Zama supervisor and its workers").set_defaults(func=cmd_stop)
+    sub.add_parser("prepare", help="Get ready without starting anything (preflight, solver builds) and print ON/OFF").set_defaults(func=cmd_prepare)
+    sub.add_parser("on", help=argparse.SUPPRESS).set_defaults(func=cmd_on)
 
     bp = sub.add_parser("bench", help="Run reproducible value6 (HasCircuitSize 6) benchmark")
     bp.add_argument("--limit", type=int, default=0, help="Run first N units (0 = all 10)")
@@ -1339,7 +1360,7 @@ def main() -> int:
 
     args = p.parse_args()
     if not args.cmd:
-        # Bare `./zama`: autonomous 1-command launch (auto-start single-instance supervisor + live TUI)
+        # Bare `./zama` opens Shipping switched OFF (see cmd_ship)
         default_args = p.parse_args(["ship"])
         return int(default_args.func(default_args))
     return int(args.func(args))

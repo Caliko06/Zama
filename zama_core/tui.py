@@ -44,7 +44,7 @@ from .status import (
     set_wave_notify_enabled,
 )
 from .vigia import is_stealth, set_stealth
-from .watch import ensure_supervisor_running, is_supervisor_running, stop_supervisor
+from .watch import is_supervisor_running, start_from_tui, stop_supervisor
 
 # Exact Shipping 256-color palette
 RST = "\x1b[0m"
@@ -1006,7 +1006,7 @@ def _render_ansi_frame(
     elif v_state == "SLEEPING":
         state_s = f"{AM}{BLD}◐ ASLEEP{RST}"
     elif v_state == "OFFLINE":
-        state_s = f"{RB}{BLD}■ OFFLINE{RST}"
+        state_s = f"{AM}{BLD}○ OFF{RST}"
     elif v_state in ("DESK_ERROR", "STALLED"):
         state_s = f"{R}{BLD}▲ {v_state}{RST}"
     else:
@@ -1322,7 +1322,7 @@ def _render_ansi_frame(
         footer = f" {OK}{flash_msg}{RST}"
     else:
         footer = (
-            f"{D} q quit · s sleep/wake · a start · k stop all · n wave alerts "
+            f"{D} q quit · s sleep/wake · a start · k stop · n wave alerts "
             f"· v {'hide' if show_noise else 'show'} noise · c {'enable' if calm else 'disable'} effects · e export "
             f"· mini 1s, air 2s ssh, gh 20s{RST}"
         )
@@ -1414,7 +1414,7 @@ def run_tui(cfg: Config, refresh_s: float = 1.0, once: bool = False) -> int:
                 elif ch in ("a", "A"):
                     if is_stealth(cfg):
                         set_stealth(cfg, False)
-                    started = ensure_supervisor_running(cfg)
+                    started = start_from_tui(cfg)
                     flash_msg = "Supervisor started" if started else "Supervisor already awake"
                     flash_until = time.monotonic() + 3.0
                     last_snap_t = 0.0

@@ -1,0 +1,32 @@
+{
+ "updated_at": "2026-12-02T00:52:02.736Z",
+ "gaps": [
+  {
+   "id": "L-lib-6298",
+   "title": "Six-bit table with low word 1799606701 and high word 4259815531 is not the union of at most 15 possibly overlapping axis-aligned subcubes",
+   "statement": "¬ (let code : (Fin 6 → Bool) → Nat := fun x => ∑ i : Fin 6, if x i then 2 ^ (i : Nat) else 0; ∃ cover : Finset (Fin 6 → Fin 3), cover.card ≤ 15 ∧ ∀ x : Fin 6 → Bool, (Nat.testBit ((1799606701 : Nat) + (4259815531 : Nat) * 4294967296) (code x) = true ↔ ∃ cube ∈ cover, ∀ i : Fin 6, cube i = (2 : Fin 3) ∨ cube i = (if x i then 1 else 0)))",
+   "file": "lean/PEqualNP/Outside/L_lib_6298.lean",
+   "module": "PEqualNP.Outside.L_lib_6298",
+   "imports": [
+    "PEqualNP.Defs"
+   ],
+   "weight": 1,
+   "parallel": 1,
+   "lane": "main",
+   "depth": 0,
+   "twin_of": "L-lib-6297",
+   "takes_cuts": false,
+   "faithful_by_template": {
+    "template": "six-bit-subcube-overlap-union",
+    "hash": "a921ec9d5007a3d5d8bcf1b2404ea1c6ef8c12e549ae0787eeba971a247ec75e"
+   },
+   "pr_open": 0,
+   "pr_numbers": [],
+   "posted_at": "2026-12-02T00:46:20.325Z"
+  }
+ ],
+ "checked": [],
+ "withdrawn": {
+  "L-lib-6298": "the opposite side of a pair, at rest"
+ }
+}
