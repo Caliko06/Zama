@@ -91,6 +91,105 @@ def root(N):
     b += "".join(f"  · exact one h{i}\n" for i in hs)
     return b.rstrip("\n") + ")"
 
+def hx(v): return hex(v)
+
+def checks(d, N, P=12, heavy=3):
+    """Split kernel checks: one theorem per restriction entry (light), per NOT-count t for heavy entries
+    (bound >= N - heavy) and root, and per top-gate hash slice (P parts of the MM residues) for heavy t <= L - 13."""
+    MM = 214; FF = (1 << MM) - 1
+    out = []
+    o = SO
+    out.append("""lemma impM {T : List (ℕ × ℕ)} {Z L : ℕ} (hp : pOk Z (pr T Z) = true) (hL : (pr T Z).all (fun x => Nat.ble L (x.2 + 16)) = true)
+    (hT : ∀ e ∈ T, Imp [] e.1 e.2)
+    (h : ∀ t < L, ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] (pr T Z) Z (L - 1) t p.1 p.2 = false) : Imp [] Z L :=
+  imp_of (Or.inl rfl) hp (fun x hx => Nat.le_of_ble_eq_true (List.all_eq_true.1 hL x hx)) (fun e' h' => hT e' (List.mem_of_mem_filter h')) (Or.inr h)
+lemma okOne {T : List (ℕ × ℕ)} {e : ℕ × ℕ} (h : okE [] (pr T e.1) e = true) (hT : ∀ e ∈ T, Imp [] e.1 e.2) : Imp [] e.1 e.2 :=
+  imp_okE (Or.inl rfl) h (fun e' h' => hT e' (List.mem_of_mem_filter h'))
+lemma fa_nil : ∀ e ∈ ([] : List (ℕ × ℕ)), Imp [] e.1 e.2 := fun _ h => nomatch h
+lemma fa_cons {e : ℕ × ℕ} {l : List (ℕ × ℕ)} (h1 : Imp [] e.1 e.2) (h2 : ∀ e ∈ l, Imp [] e.1 e.2) : ∀ x ∈ e :: l, Imp [] x.1 x.2 :=
+  List.forall_mem_cons.2 ⟨h1, h2⟩
+lemma m1 {Q : List (ℕ × ℕ)} {Z K t : ℕ} (h : chk [] Q Z K t FF 1 = false) : ∃ M : List (ℕ × ℕ), mFull M = true ∧ ∀ p ∈ M, chk [] Q Z K t p.1 p.2 = false :=
+  ⟨[(FF, 1)], ffull, fun q hq => by simp only [List.mem_singleton] at hq; subst hq; exact h⟩
+""")
+    def entry(name, Z, L, T, hT, split_t, parts):
+        if not split_t:
+            out.append(f"{o}theorem c_{name} : okE [] (pr {T} {Z}) ({Z}, {L}) = true := by decide +kernel\n")
+            return f"okOne (e := ({Z}, {L})) c_{name} {hT}"
+        cases = []
+        t_cut = max(3, L - 13)
+        for t in range(L):
+            pc = parts if t <= t_cut else (max(1, parts // 2) if t == t_cut + 1 and L >= 17 else 1)
+            if pc <= 1:
+                out.append(f"{o}theorem c_{name}_{t} : chk [] (pr {T} {Z}) {Z} {L - 1} {t} FF 1 = false := by decide +kernel\n")
+                cases.append(f"  · exact m1 c_{name}_{t}")
+            else:
+                Ms = []
+                for i in range(pc):
+                    H = sum(1 << r for r in range(MM) if r % pc == i); ph = 1 if i == 0 else 0
+                    out.append(f"{o}theorem c_{name}_{t}_{i} : chk [] (pr {T} {Z}) {Z} {L - 1} {t} {hx(H)} {ph} = false := by decide +kernel\n")
+                    Ms.append((H, ph))
+                ml = "[" + ", ".join(f"({hx(H)}, {ph})" for H, ph in Ms) + "]"
+                cases.append(f"  · exact ⟨{ml}, by decide +kernel, fun p hp => by\n"
+                             f"      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp\n"
+                             f"      rcases hp with {' | '.join(['rfl'] * pc)}\n"
+                             + "".join(f"      · exact c_{name}_{t}_{i}\n" for i in range(pc)).rstrip("\n") + "⟩")
+        out.append(f"{o}theorem p_{name} : pOk {Z} (pr {T} {Z}) = true ∧ (pr {T} {Z}).all (fun x => Nat.ble {L} (x.2 + 16)) = true := by decide +kernel\n")
+        out.append(f"theorem e_{name} : Imp [] {Z} {L} := impM (T := {T}) p_{name}.1 p_{name}.2 {hT} (fun t ht => by\n  interval_cases t\n" + "\n".join(cases) + ")\n")
+        return f"e_{name}"
+    def lst(lname, rows, T, hT):
+        # Batch light entries (L < 14) into a single List.all kernel call to eliminate ~150x declaration overhead!
+        if os.environ.get("C4ENG_BATCH", "0") == "1" and all(L < 14 for _, L in rows):
+            out.append(f"{o}theorem r_{lname} : {lname}.all (fun e => okE [] (pr {T} e.1) e) = true := by decide +kernel\n")
+            out.append(f"lemma i{lname[-1]} : ∀ e ∈ {lname}, Imp [] e.1 e.2 := okAll (T := {T}) r_{lname} {hT}\n")
+            return
+        terms = [entry(f"{lname}_{k}", Z, L, T, hT, L >= min(14, N - heavy),
+                       max(4, P // 2) if L >= 16 else (2 if L == 15 else 1))
+                 for k, (Z, L) in enumerate(rows)]
+        body = "fa_nil"
+        for tm in reversed(terms): body = f"(fa_cons ({tm}) {body})"
+        out.append(f"lemma i{lname[-1]} : ∀ e ∈ {lname}, Imp [] e.1 e.2 := by\n  unfold {lname}; exact {body}\n")
+    lst("rt3", d["rt3"], "[]", "fa_nil")
+    lst("rt2", d["rt2"], "rt3", "i3")
+    lst("rt1", d["rt1"], "(rt2 ++ rt3)", "(apI i2 i3)")
+    out.append("lemma ir : ∀ e ∈ rt, Imp [] e.1 e.2 := apI (apI i1 i2) i3\n")
+    root = entry("top", 0, N, "rt", "ir", True, P)
+    out.append(f"lemma iroot : Imp [] 0 {N} := {root}\n")
+    return "".join(out).rstrip("\n")
+
+def select_low64(E, name):
+    """Select 64 minimum-Hamming-weight edge-hitting positive inputs tailored to graph E
+    (maximizes early Al conflict pruning in Sol/Live search compared to static random rows)."""
+    f = lambda x: any((x >> a & 1) and (x >> b & 1) for a, b in E)
+    if os.environ.get("C4ENG_MINWT", "0") != "1":
+        low = [x for x in LOW64 if f(x)]
+        rng = random.Random(name)
+        while len(low) < 64:
+            x = rng.randrange(1024)
+            if f(x) and x not in low: low.append(x)
+        return low[:64]
+    # Priority: weight-2 exact edges first, then weight-3 positives covering diverse edges, then LOW64 fallback
+    cands = sorted([x for x in range(1024) if f(x)], key=lambda x: (x.bit_count(), x))
+    low = []
+    seen = set()
+    for x in cands:
+        if x.bit_count() <= 2:
+            low.append(x); seen.add(x)
+    rng = random.Random(name)
+    w3 = [x for x in cands if x.bit_count() == 3 and x not in seen]
+    rng.shuffle(w3)
+    for x in w3:
+        if len(low) >= 64: break
+        low.append(x); seen.add(x)
+    for x in LOW64:
+        if len(low) >= 64: break
+        if f(x) and x not in seen:
+            low.append(x); seen.add(x)
+    for x in cands:
+        if len(low) >= 64: break
+        if x not in seen:
+            low.append(x); seen.add(x)
+    return low[:64]
+
 def emit(row, out):
     st = " ".join(row["statement"].split()); name = row["module"].rsplit(".", 1)[-1]
     m = re.fullmatch(r"∀ t : ℕ, PEqualNP\.MetaComplexity\.HasCircuitSize 10 \(fun x : Fin 10 → Bool => (.*)\) t → (\d+) ≤ t", st)
@@ -99,19 +198,19 @@ def emit(row, out):
     E = [tuple(map(int, p)) for p in re.findall(r"\(x (\d) && x (\d)\)", body)]
     if " || ".join(f"(x {a} && x {b})" for a, b in E) != body: print("SKIP body shape"); sys.exit(2)
     if N != len(E) + vc(E) - 1: print("SKIP N != |E|+vc-1"); sys.exit(3)
-    if N > int(os.environ.get("C4ENG_MAXN", "16")):   # N=16 Lean rc=0 147 s, peak > 8.7 GB (L-meta-136112, Air); N>=17 untested
+    if N > int(os.environ.get("C4ENG_MAXN", "16")):
         print(f"SKIP N={N} above C4ENG_MAXN"); sys.exit(4)
-    f = lambda x: any(x >> a & 1 and x >> b & 1 for a, b in E)
-    low = [x for x in LOW64 if f(x)]
-    rng = random.Random(name)
-    while len(low) < 64:
-        x = rng.randrange(1024)
-        if f(x) and x not in low: low.append(x)
+    low = select_low64(E, name)
     d = build(E, low)
     nats = [d["AA"], d["HX"], d["HY"]] + d["raw"] + [d["TG"]]
     ef = f"(rawP.getD {E[0][0]} 0 &&& rawP.getD {E[0][1]} 0)"
     for a, b in E[1:]: ef = f"({ef} ||| (rawP.getD {a} 0 &&& rawP.getD {b} 0))"
     t = open(TPL).read()
+    default_p = "16" if N >= 18 else ("12" if N == 17 else "8")
+    if os.environ.get("C4ENG_SPLIT", "0") == "1":   # opt-in: N=18 ph=1 slices still >13.5 GB (workstreams/c4eng_split/FINDINGS.md)
+        a = t.index("set_option maxRecDepth 100000 in\nset_option maxHeartbeats 0 in\ntheorem r3 :")
+        b = t.index("@@ROOT@@") + len("@@ROOT@@")
+        t = t[:a] + checks(d, N, int(os.environ.get("C4ENG_P", default_p)), int(os.environ.get("C4ENG_HEAVY", "3"))) + t[b:]
     rep = {"@@BIGNATS@@": "\n".join(f"def bigNat_{i} : Nat := {lean_nat(v)}" for i, v in enumerate(nats)),
            "@@NN@@": str(d["NN"]), "@@segsX@@": str(d["segX"]), "@@segsY@@": str(d["segY"]),
            "@@rt1@@": str(d["rt1"]), "@@rt2@@": str(d["rt2"]), "@@rt3@@": str(d["rt3"]),
